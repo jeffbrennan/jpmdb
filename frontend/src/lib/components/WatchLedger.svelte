@@ -5,14 +5,36 @@
 		fmtRating,
 		fmtSigned,
 		fmtVotes,
-		formatColor,
-		imdbUrl,
-		jpmdb
+		jpmdb,
+		loadCredits
 	} from '$lib/data';
+	import Dropdown from '$lib/components/Dropdown.svelte';
+	import { detail } from '$lib/detail.svelte';
+	import { genreIcon, rankGenres } from '$lib/genres';
+	import type { TitleCredits } from '$lib/types';
 
 	type SortField = 'idx' | 'rating' | 'imdb' | 'imdb_diff' | 'start_year';
 
 	const CHUNK_SIZE = 100;
+
+	const YEARS = [
+		{ value: 'all', label: 'All years' },
+		...[...jpmdb.meta.years].reverse().map((y) => ({ value: String(y), label: String(y) }))
+	];
+	const TYPES = [
+		{ value: 'all', label: 'All types' },
+		{ value: 'Film', label: 'Movies' },
+		{ value: 'TV', label: 'TV' },
+		{ value: 'Short', label: 'Shorts' },
+		{ value: 'Special', label: 'Specials' }
+	];
+	const ERAS = [
+		{ value: 'all', label: 'All eras' },
+		{ value: 'New Release', label: 'New', note: '1 year or less' },
+		{ value: 'Recent', label: 'Recent', note: '2–5 years' },
+		{ value: 'Catalog', label: 'Older', note: '6–15 years' },
+		{ value: 'Nostalgia', label: 'Classic', note: '16+ years' }
+	];
 
 	let query = $state('');
 	let yearFilter = $state<number | 'all'>(jpmdb.meta.latest_year);
@@ -25,6 +47,7 @@
 	let listW = $state(900);
 	let renderLimit = $state(CHUNK_SIZE);
 	let tableInView = $state(false);
+	let credits = $state.raw<Record<string, TitleCredits>>({});
 
 	function updateTableVisibility() {
 		if (!scrollerEl) return;
@@ -34,11 +57,15 @@
 	}
 
 	onMount(() => {
+		// Cast and directors, for search here and for the first title opened anywhere.
+		// Waits for the page to settle; titles stay searchable without it.
+		const timer = setTimeout(() => loadCredits().then((c) => (credits = c), () => {}), 1500);
 		updateTableVisibility();
 		window.addEventListener('scroll', updateTableVisibility, { passive: true });
 		window.addEventListener('resize', updateTableVisibility);
 		window.visualViewport?.addEventListener('resize', updateTableVisibility);
 		return () => {
+			clearTimeout(timer);
 			window.removeEventListener('scroll', updateTableVisibility);
 			window.removeEventListener('resize', updateTableVisibility);
 			window.visualViewport?.removeEventListener('resize', updateTableVisibility);
@@ -47,10 +74,35 @@
 
 	const isMobile = $derived(listW > 0 && listW < 680);
 
-	const filtered = $derived.by(() => {
-		const q = query.trim().toLowerCase();
+	// Lowercase and without accents, so "almodovar" finds Almodóvar
+	const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+	const searchable = $derived(
+		new Map(
+			jpmdb.entries.map((e) => {
+				const c = credits[e.tconst];
+				const names = c ? [...c.directors, ...c.creators, ...c.cast.map((p) => p.name)] : [];
+				return [
+					e.id,
+					{
+						text: plain(`${e.title} ${e.genres.join(' ')} ${e.start_year ?? ''}`),
+						people: names.map((name) => ({ name, text: plain(name) }))
+					}
+				];
+			})
+		)
+	);
+	const q = $derived(plain(query.trim()));
+
+	/** Who in the credits matched, when the title itself does not explain the result. */
+	function matchedPerson(id: string): string | undefined {
+		const s = searchable.get(id);
+		if (q.length < 3 || !s || s.text.includes(q)) return;
+		return s.people.find((p) => p.text.includes(q))?.name;
+	}
+
+	const anyYear = $derived.by(() => {
 		const list = jpmdb.entries.filter((e) => {
-			if (yearFilter !== 'all' && e.watched_year !== yearFilter) return false;
 			if (formatFilter !== 'all') {
 				if (formatFilter === 'TV') {
 					if (e.format !== 'TV' && e.format !== 'Miniseries') return false;
@@ -60,8 +112,7 @@
 			}
 			if (eraFilter !== 'all' && e.age_bucket !== eraFilter) return false;
 			if (q) {
-				const hay = `${e.title} ${e.genres.join(' ')} ${e.start_year ?? ''}`.toLowerCase();
-				if (!hay.includes(q)) return false;
+				if (!searchable.get(e.id)?.text.includes(q) && !matchedPerson(e.id)) return false;
 			}
 			return true;
 		});
@@ -73,6 +124,11 @@
 			return (av - bv) * dir;
 		});
 	});
+
+	const filtered = $derived(
+		yearFilter === 'all' ? anyYear : anyYear.filter((e) => e.watched_year === yearFilter)
+	);
+	const elsewhere = $derived(q ? anyYear.length - filtered.length : 0);
 
 	const visibleRows = $derived(filtered.slice(0, renderLimit));
 
@@ -102,63 +158,65 @@
 	}
 </script>
 
+{#snippet icon(genre: string)}
+	<svg class="genre" viewBox="0 0 24 24" role="img" aria-label={genre}><path d={genreIcon(genre)} fill-rule="evenodd" /></svg>
+{/snippet}
+
 <div class="ledger" bind:clientWidth={listW}>
 	<div class="ledger-controls">
 		<input
 			type="search"
-			class="ledger-search mono"
-			placeholder="Search title, genre, or year…"
+			class="ledger-search"
+			placeholder="Search title, director, or actor…"
 			bind:value={query}
 			oninput={resetList}
 		/>
 
 		<div class="ledger-selects">
-			<select
-				aria-label="Filter by watched year"
-				class="ledger-select mono"
+			<Dropdown
+				label="Year watched"
+				options={YEARS}
 				value={String(yearFilter)}
-				onchange={(e) => {
-					const v = e.currentTarget.value;
+				onchange={(v) => {
 					yearFilter = v === 'all' ? 'all' : Number(v);
 					resetList();
 				}}
-			>
-				<option value="all">All years</option>
-				{#each [...jpmdb.meta.years].reverse() as yr}
-					<option value={String(yr)}>{yr}</option>
-				{/each}
-			</select>
-
-			<select
-				aria-label="Filter by type"
-				class="ledger-select mono"
-				bind:value={formatFilter}
-				onchange={resetList}
-			>
-				<option value="all">All types</option>
-				<option value="Film">Movies</option>
-				<option value="TV">TV</option>
-				<option value="Short">Shorts</option>
-				<option value="Special">Specials</option>
-			</select>
-
-			<select
-				aria-label="Filter by release era"
-				class="ledger-select mono"
-				bind:value={eraFilter}
-				onchange={resetList}
-			>
-				<option value="all">All eras</option>
-				<option value="New Release">New (≤1 yr)</option>
-				<option value="Recent">Recent (2–5 yrs)</option>
-				<option value="Catalog">Older (6–15 yrs)</option>
-				<option value="Nostalgia">Throwback (16+ yrs)</option>
-			</select>
+			/>
+			<Dropdown
+				label="Type"
+				options={TYPES}
+				value={formatFilter}
+				onchange={(v) => {
+					formatFilter = v;
+					resetList();
+				}}
+			/>
+			<Dropdown
+				label="Age when watched"
+				options={ERAS}
+				value={eraFilter}
+				onchange={(v) => {
+					eraFilter = v;
+					resetList();
+				}}
+			/>
 		</div>
 	</div>
 
-	<div class="ledger-status mono">
-		<span>{filtered.length.toLocaleString()} watches</span>
+	<div class="ledger-status">
+		<span>
+			{filtered.length.toLocaleString()} {filtered.length === 1 ? 'watch' : 'watches'}
+			{#if elsewhere}
+				<button
+					type="button"
+					class="more-years"
+					onclick={() => {
+						yearFilter = 'all';
+						resetList();
+					}}>{elsewhere.toLocaleString()} more in other years</button
+				>
+			{/if}
+		</span>
 		{#if isMobile}
 			<div class="mobile-sort" role="group" aria-label="Sort by">
 				<button
@@ -188,12 +246,13 @@
 
 	<!-- Desktop sticky column header -->
 	{#if !isMobile}
-		<div class="vtable-head mono">
+		<div class="vtable-head">
 			<div class="vc-id">
 				<button type="button" onclick={() => toggleSort('idx')}>
 					Order {sortField === 'idx' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
 				</button>
 			</div>
+			<div></div>
 			<div class="vc-title">Title</div>
 			<div class="vc-type">Type</div>
 			<div class="vc-num">
@@ -227,33 +286,30 @@
 		onscroll={onScroll}
 	>
 		{#each visibleRows as row (row.id)}
+			{const person = $derived(matchedPerson(row.id))}
+			{const genre = $derived(rankGenres(row)[0])}
 			{#if isMobile}
-				<a
-					class="m-row"
-					href={imdbUrl(row.tconst)}
-					target="_blank"
-					rel="noreferrer"
-				>
+				<button type="button" class="m-row" onclick={() => (detail.entry = row)}>
+					{@render icon(genre)}
 					<div class="m-main">
-						<span class="serif m-title">{row.title}</span>
-						<span class="mono m-sub">
-							<span class="swatch" style:background={formatColor(row.format)}></span>
+						<span class="m-title">{row.title}</span>
+						<span class="m-sub">
 							<span>{row.format === 'Film' ? 'Movie' : row.format}</span>
 							{#if row.start_year}
 								<span>· {row.start_year}</span>
 							{/if}
-							{#if row.genres.length > 0}
-								<span>· {row.genres[0]}</span>
+							{#if person}
+								<span>· <b>{person}</b></span>
 							{/if}
 						</span>
 					</div>
-					<div class="m-scores mono">
+					<div class="m-scores">
 						<strong
 							class="m-rating"
-							style:color={row.rating >= 8
-								? 'var(--vermilion)'
-								: row.rating <= 4.5
-									? 'var(--cobalt)'
+							style:color={row.rating >= 9
+								? 'var(--hot)'
+								: row.rating < 5
+									? 'var(--blue)'
 									: 'var(--ink)'}
 						>
 							{fmtRating(row.rating)}
@@ -267,38 +323,33 @@
 							</span>
 						{/if}
 					</div>
-				</a>
+				</button>
 			{:else}
 				<div class="vtable-row">
-					<div class="vc-id mono muted">{row.id}</div>
+					<div class="vc-id muted">{row.id}</div>
+					{@render icon(genre)}
 					<div class="vc-title">
-						<a
-							class="serif row-title"
-							href={imdbUrl(row.tconst)}
-							target="_blank"
-							rel="noreferrer"
-						>
+						<button type="button" class="row-title" onclick={() => (detail.entry = row)}>
 							{row.title}
-						</a>
-						{#if row.genres.length > 0}
-							<span class="mono row-genres">{row.genres.slice(0, 2).join(' · ')}</span>
+						</button>
+						{#if person}
+							<span class="row-person"><b>{person}</b></span>
 						{/if}
 					</div>
-					<div class="vc-type mono">
-						<span class="swatch" style:background={formatColor(row.format)}></span>
+					<div class="vc-type">
 						{row.format === 'Film' ? 'Movie' : row.format}
 					</div>
-					<div class="vc-num mono muted">{row.start_year ?? '–'}</div>
-					<div class="vc-bar mono">
+					<div class="vc-num muted">{row.start_year ?? '–'}</div>
+					<div class="vc-bar">
 						<div class="inline-score">
 							<div class="inline-track">
 								<div
 									class="inline-fill"
 									style:width="{row.rating * 10}%"
-									style:background={row.rating >= 8
-										? 'var(--vermilion)'
-										: row.rating <= 4.5
-											? 'var(--cobalt)'
+									style:background={row.rating >= 9
+										? 'var(--hot)'
+										: row.rating < 5
+											? 'var(--blue)'
 											: 'var(--ink)'}
 								></div>
 							</div>
@@ -306,17 +357,17 @@
 						</div>
 					</div>
 					<div
-						class="vc-num mono muted"
+						class="vc-num muted"
 						title={row.imdb_is_season && row.season
 							? `Season ${row.season} IMDb average`
 							: 'IMDb rating'}
 					>
 						{fmtRating(row.imdb)}
 					</div>
-					<div class="vc-num mono" style:color={diffColor(row.imdb_diff)}>
+					<div class="vc-num" style:color={diffColor(row.imdb_diff)}>
 						{fmtSigned(row.imdb_diff)}
 					</div>
-					<div class="vc-votes mono muted">{fmtVotes(row.votes)}</div>
+					<div class="vc-votes muted">{fmtVotes(row.votes)}</div>
 				</div>
 			{/if}
 		{/each}
@@ -336,38 +387,31 @@
 
 	.ledger-search {
 		flex: 1 1 220px;
-		font-size: 0.82rem;
+		font-size: 1rem;
 		color: var(--ink);
 		background: transparent;
 		border: none;
-		border-bottom: 1px solid var(--rule-strong);
+		border-bottom: 1px solid var(--ink-faint);
 		padding: 0.45rem 0;
 		outline: none;
 		transition: border-color 150ms ease;
 	}
 
 	.ledger-search:focus {
-		border-bottom-color: var(--vermilion);
+		border-bottom-color: var(--hot);
 	}
 
 	.ledger-search::placeholder {
 		color: var(--ink-faint);
 	}
 
+	/* Always one row: three equal columns on a phone */
 	.ledger-selects {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem 0.75rem;
-	}
-
-	.ledger-select {
-		font-size: 0.75rem;
-		color: var(--ink);
-		background: var(--paper-deep);
-		border: 1px solid var(--rule);
-		border-radius: 3px;
-		padding: 0.38rem 0.55rem;
-		cursor: pointer;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.5rem;
+		flex: 1 1 20rem;
+		max-width: 26rem;
 	}
 
 	.ledger-status {
@@ -377,8 +421,21 @@
 		align-items: center;
 		gap: 0.5rem 1rem;
 		padding-block: 0.7rem;
-		font-size: 0.74rem;
+		font-size: 0.88rem;
 		color: var(--ink-muted);
+	}
+
+	.more-years {
+		margin-left: 0.5rem;
+		padding-block: 0.3rem;
+		color: var(--blue);
+		font-weight: 700;
+		text-decoration: underline;
+	}
+
+	.m-sub b,
+	.row-person b {
+		color: var(--hot);
 	}
 
 	.mobile-sort {
@@ -388,7 +445,7 @@
 	}
 
 	.ms-btn {
-		font-size: 0.72rem;
+		font-size: 0.86rem;
 		color: var(--ink-muted);
 		padding: 0.15rem 0;
 		border-bottom: 1.5px solid transparent;
@@ -396,31 +453,29 @@
 
 	.ms-btn.is-on {
 		color: var(--ink);
-		border-bottom-color: var(--vermilion);
+		border-bottom-color: var(--hot);
 	}
 
 	/* Desktop grid */
 	.vtable-head,
 	.vtable-row {
 		display: grid;
-		grid-template-columns: 5.5rem minmax(0, 1fr) 6.5rem 3.5rem 8.25rem 3.5rem 3.5rem 4.2rem;
+		grid-template-columns: 5rem 1.25rem minmax(0, 1fr) 6.5rem 3.5rem 8.25rem 3.5rem 3.5rem 4.2rem;
 		align-items: center;
 		gap: 0.6rem;
 		padding-inline: 0.4rem;
 	}
 
 	.vtable-head {
-		font-size: 0.7rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+		font-size: 0.84rem;
 		color: var(--ink-muted);
 		padding-block: 0.6rem;
-		border-bottom: 1px solid var(--rule-strong);
+		border-bottom: 1px solid var(--ink-faint);
 	}
 
 	@media (hover: hover) {
 		.vtable-head button:hover {
-			color: var(--vermilion);
+			color: var(--hot);
 		}
 	}
 
@@ -437,6 +492,7 @@
 	}
 
 	.vtable-row {
+		position: relative;
 		padding-block: 0.62rem;
 		border-bottom: 1px solid var(--rule);
 		content-visibility: auto;
@@ -445,12 +501,20 @@
 
 	@media (hover: hover) {
 		.vtable-row:hover {
-			background: var(--paper-wash);
+			background: #ebe6ff;
 		}
 	}
 
+	.genre {
+		align-self: center;
+		width: 1.25rem;
+		height: 1.25rem;
+		flex: none;
+		fill: var(--grape);
+	}
+
 	.vc-id {
-		font-size: 0.72rem;
+		font-size: 0.86rem;
 	}
 
 	.vc-title {
@@ -462,12 +526,20 @@
 	}
 
 	.row-title {
-		font-size: 0.98rem;
+		font-size: 1.12rem;
 		line-height: 1.28;
+		text-align: left;
 	}
 
-	.row-genres {
-		font-size: 0.69rem;
+	/* The whole row opens the title */
+	.row-title::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+
+	.row-person {
+		font-size: 0.83rem;
 		color: var(--ink-faint);
 		white-space: nowrap;
 	}
@@ -476,20 +548,20 @@
 		display: flex;
 		align-items: center;
 		gap: 0.35rem;
-		font-size: 0.73rem;
+		font-size: 0.87rem;
 		color: var(--ink-muted);
 		white-space: nowrap;
 	}
 
 	.vc-num,
 	.vc-votes {
-		font-size: 0.76rem;
+		font-size: 0.90rem;
 		text-align: right;
 		white-space: nowrap;
 	}
 
 	.vc-bar {
-		font-size: 0.78rem;
+		font-size: 0.92rem;
 	}
 
 	.inline-score {
@@ -524,6 +596,8 @@
 	/* Mobile rows: natural title reflow, zero horizontal scroll */
 	.m-row {
 		display: flex;
+		width: 100%;
+		text-align: left;
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 0.85rem;
@@ -553,7 +627,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.2rem 0.32rem;
-		font-size: 0.69rem;
+		font-size: 0.83rem;
 		color: var(--ink-muted);
 	}
 
@@ -567,13 +641,13 @@
 	}
 
 	.m-rating {
-		font-size: 0.96rem;
+		font-size: 1.10rem;
 		font-weight: 600;
 		line-height: 1.1;
 	}
 
 	.m-imdb {
-		font-size: 0.66rem;
+		font-size: 0.80rem;
 		color: var(--ink-muted);
 		display: flex;
 		gap: 0.3rem;

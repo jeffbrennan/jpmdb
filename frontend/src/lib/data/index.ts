@@ -25,8 +25,6 @@ export function fmtSigned(val: number | null | undefined, digits = 1): string {
 	return `${sign}${val.toFixed(digits)}`;
 }
 
-export const fmtDiff = fmtSigned;
-
 export function fmtVotes(val: number | null | undefined): string {
 	if (val == null) return '—';
 	if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
@@ -34,38 +32,9 @@ export function fmtVotes(val: number | null | undefined): string {
 	return `${val}`;
 }
 
-export function formatColor(format: string): string {
-	switch (format) {
-		case 'TV':
-		case 'Miniseries':
-			return 'var(--cobalt)';
-		case 'Short':
-			return 'var(--ochre)';
-		case 'Special':
-			return 'var(--sage)';
-		default:
-			return 'var(--vermilion)';
-	}
-}
-
-export function eraColor(bucket: string): string {
-	switch (bucket) {
-		case 'New Release':
-			return 'var(--vermilion)';
-		case 'Recent':
-			return 'var(--cobalt)';
-		case 'Catalog':
-			return 'var(--sage)';
-		case 'Nostalgia':
-			return 'var(--ochre)';
-		default:
-			return 'var(--ink-faint)';
-	}
-}
-
 export function diffColor(diff: number | null): string {
 	if (diff == null) return 'var(--ink-faint)';
-	if (diff >= 0.75) return 'var(--vermilion)';
-	if (diff <= -0.75) return 'var(--cobalt)';
+	if (diff >= 0.75) return 'var(--hot)';
+	if (diff <= -0.75) return 'var(--blue)';
 	return 'var(--ink-muted)';
 }
