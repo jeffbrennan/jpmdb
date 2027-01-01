@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	const CEREMONY = Date.parse('2027-01-30T13:30:00-05:00'); // 1:30 PM Eastern
+	const CEREMONY = Date.parse('2027-01-30T13:30:00-06:00'); // 1:30 PM Central
 
 	// Whole seconds left. Unknown until the page is live, since the site is prebuilt.
 	let left = $state<number | null>(null);
