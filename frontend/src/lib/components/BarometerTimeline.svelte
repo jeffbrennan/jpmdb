@@ -258,7 +258,6 @@
 	}
 
 	function handleSvgClick(event: MouseEvent) {
-		// Intentional tap on touch devices inspects the tapped watch without firing during scroll
 		hoveredIdx = pickClosestEntry(event.clientX, event.clientY);
 	}
 
@@ -359,32 +358,21 @@
 		</div>
 	</div>
 
-	<!-- Live Readout Bar -->
+	<!-- Fixed-height Live Readout Bar: graph never shifts on long titles -->
 	<div class="readout" aria-live="polite">
 		{#if activeEntry}
-			<div class="readout-main">
-				<span class="mono readout-idx">
+			<a
+				class="serif readout-title"
+				href={imdbUrl(activeEntry.tconst)}
+				target="_blank"
+				rel="noreferrer"
+			>
+				{activeEntry.title}
+			</a>
+			<div class="readout-sub mono">
+				<span class="readout-idx">
 					{activeEntry.watched_year} · #{activeEntry.watched_order}
 				</span>
-				<a
-					class="serif readout-title"
-					href={imdbUrl(activeEntry.tconst)}
-					target="_blank"
-					rel="noreferrer"
-				>
-					{activeEntry.title}
-				</a>
-				{#if activeEntry.start_year}
-					<span class="mono readout-meta">({activeEntry.start_year})</span>
-				{/if}
-				<span class="mono readout-meta">
-					{activeEntry.format === 'Film' ? 'Movie' : activeEntry.format}
-					{#if activeEntry.genres.length > 0}
-						· {activeEntry.genres.slice(0, 2).join(', ')}
-					{/if}
-				</span>
-			</div>
-			<div class="readout-scores mono">
 				<span class="score-pill">You <strong>{fmtRating(activeEntry.rating)}</strong></span>
 				{#if activeEntry.imdb !== null}
 					<span class="score-muted">
@@ -399,14 +387,14 @@
 								? 'var(--cobalt)'
 								: 'var(--ink-muted)'}
 					>
-						{fmtDiff(activeEntry.imdb_diff)}
+						({fmtDiff(activeEntry.imdb_diff)})
 					</span>
 				{/if}
 			</div>
 		{:else}
-			<div class="readout-main">
-				<span class="mono readout-idx">{scopeSummary.label}</span>
-				<span class="mono readout-meta">
+			<div class="readout-sub mono">
+				<span class="readout-idx">{scopeSummary.label}</span>
+				<span class="readout-meta">
 					{scopeSummary.count.toLocaleString()} watches · avg {fmtRating(scopeSummary.avg, 2)}
 				</span>
 			</div>
@@ -683,49 +671,54 @@
 		border-color: var(--rule-strong);
 	}
 
+	/* Fixed-height readout slot so tapping long titles never shifts the timeline */
 	.readout {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.4rem 1.25rem;
-		min-height: 2rem;
-		padding-bottom: 0.55rem;
-	}
-
-	.readout-main {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0.35rem 0.75rem;
-	}
-
-	.readout-idx {
-		font-size: 0.74rem;
-		color: var(--vermilion);
+		flex-direction: column;
+		justify-content: flex-end;
+		gap: 0.22rem;
+		height: 4.35rem;
+		margin-bottom: 0.45rem;
+		overflow: hidden;
 	}
 
 	.readout-title {
-		font-size: 1.06rem;
+		font-size: 1.04rem;
 		font-weight: 500;
+		line-height: 1.22;
 		color: var(--ink);
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.readout-sub {
+		display: flex;
+		flex-wrap: nowrap;
+		align-items: baseline;
+		gap: 0.55rem;
+		font-size: 0.75rem;
+		white-space: nowrap;
+		overflow: hidden;
+	}
+
+	.readout-idx {
+		color: var(--vermilion);
 	}
 
 	.readout-meta {
-		font-size: 0.75rem;
 		color: var(--ink-muted);
 	}
 
-	.readout-scores {
-		display: flex;
-		align-items: baseline;
-		gap: 0.75rem;
-		font-size: 0.78rem;
+	.score-pill {
+		color: var(--ink-muted);
 	}
 
 	.score-pill strong {
 		color: var(--ink);
-		font-size: 0.92rem;
+		font-weight: 500;
 	}
 
 	.score-muted {
@@ -733,7 +726,7 @@
 	}
 
 	.score-diff {
-		font-weight: 600;
+		font-weight: 500;
 	}
 
 	.chart-stage {

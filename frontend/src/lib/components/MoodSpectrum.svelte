@@ -1,30 +1,32 @@
 <script lang="ts">
 	import { fmtRating, imdbUrl, jpmdb } from '$lib/data';
-	import type { GenreProfile, HighlightRef } from '$lib/types';
+	import type { GenreProfile, HighlightRef, WatchEntry } from '$lib/types';
 
 	const latestYear = jpmdb.meta.latest_year;
 	const latestSummary = jpmdb.yearly[jpmdb.yearly.length - 1];
 	const years = jpmdb.meta.years;
 
-	// Build 2026-first genre stats directly from 2026 entries while retaining the 11-year sparkline
+	// Build 2026-first genre stats & chronological entry lists
 	const historicByGenre = new Map<string, GenreProfile>(
 		jpmdb.genres.map((g) => [g.genre, g])
 	);
 
+	const entries2026ByGenre = new Map<string, WatchEntry[]>();
 	const genres2026: GenreProfile[] = (() => {
 		const map = new Map<
 			string,
-			{ ratings: number[]; titles: HighlightRef[] }
+			{ ratings: number[]; entries: WatchEntry[]; titles: HighlightRef[] }
 		>();
 		for (const e of jpmdb.entries) {
 			if (e.watched_year !== latestYear) continue;
 			for (const g of e.genres) {
 				let bucket = map.get(g);
 				if (!bucket) {
-					bucket = { ratings: [], titles: [] };
+					bucket = { ratings: [], entries: [], titles: [] };
 					map.set(g, bucket);
 				}
 				bucket.ratings.push(e.rating);
+				bucket.entries.push(e);
 				bucket.titles.push({
 					id: e.id,
 					title: e.title,
@@ -41,6 +43,8 @@
 		const rows: GenreProfile[] = [];
 		for (const [genre, bucket] of map.entries()) {
 			if (bucket.ratings.length < 5) continue;
+			bucket.entries.sort((a, b) => a.watched_order - b.watched_order);
+			entries2026ByGenre.set(genre, bucket.entries);
 			const mean =
 				bucket.ratings.reduce((s, r) => s + r, 0) / bucket.ratings.length;
 			const topTitles = [...bucket.titles]
@@ -69,6 +73,8 @@
 	let scope = $state<'2026' | 'all'>('2026');
 	let selectedGenre = $state<string>(genres2026[0]?.genre ?? 'Documentary');
 	let hoveredGenre = $state<string | null>(null);
+	let activeDot = $state<WatchEntry | null>(null);
+	let sparkSvgEl = $state<SVGSVGElement | null>(null);
 
 	const activeList = $derived(scope === '2026' ? genres2026 : jpmdb.genres);
 	const refAvg = $derived(scope === '2026' ? latestSummary.mean : jpmdb.meta.overall_mean);
@@ -78,9 +84,19 @@
 		return activeList.find((g) => g.genre === target) ?? activeList[0];
 	});
 
+	const active2026Entries = $derived(
+		activeGenre ? (entries2026ByGenre.get(activeGenre.genre) ?? []) : []
+	);
+
+	function selectGenre(genre: string) {
+		selectedGenre = genre;
+		activeDot = null;
+	}
+
 	function setScope(next: '2026' | 'all') {
 		scope = next;
 		hoveredGenre = null;
+		activeDot = null;
 		const list = next === '2026' ? genres2026 : jpmdb.genres;
 		if (!list.some((g) => g.genre === selectedGenre)) {
 			selectedGenre = list[0]?.genre ?? 'Documentary';
@@ -110,28 +126,112 @@
 		return 'var(--cobalt)';
 	}
 
-	// Right spotlight: 11-year sparkline
+	// Right spotlight plot dimensions
 	const SW = 440;
-	const SH = 104;
-	const SPAD = { top: 14, right: 16, bottom: 22, left: 30 };
+	const SH = 120;
+	const SPAD = { top: 14, right: 16, bottom: 24, left: 30 };
+	const sInnerW = SW - SPAD.left - SPAD.right;
+	const sInnerH = SH - SPAD.top - SPAD.bottom;
 
+	// 2026 chronological plot scales (x = year_progress 0..1, y = rating 0..10)
+	function x2026(progress: number): number {
+		return SPAD.left + Math.max(0, Math.min(1, progress)) * sInnerW;
+	}
+
+	function y2026(rating: number): number {
+		const clamped = Math.max(0, Math.min(10, rating));
+		return SPAD.top + ((10 - clamped) / 10) * sInnerH;
+	}
+
+	// Smooth local trendline across 2026 for the selected genre
+	const trend2026Path = $derived.by(() => {
+		const pts = active2026Entries;
+		if (pts.length < 2) return '';
+		if (pts.length <= 7) {
+			return (
+				'M' +
+				pts
+					.map((e) => `${x2026(e.year_progress).toFixed(1)},${y2026(e.rating).toFixed(1)}`)
+					.join(' L')
+			);
+		}
+		const minP = pts[0].year_progress;
+		const maxP = pts[pts.length - 1].year_progress;
+		const span = Math.max(0.05, maxP - minP);
+		const sigma = 0.14;
+		const twoS2 = 2 * sigma * sigma;
+		const steps = 28;
+		const coords: string[] = [];
+		for (let i = 0; i <= steps; i++) {
+			const p = minP + (i / steps) * span;
+			let wSum = 0;
+			let vSum = 0;
+			for (const e of pts) {
+				const dp = e.year_progress - p;
+				const w = Math.exp(-(dp * dp) / twoS2);
+				wSum += w;
+				vSum += w * e.rating;
+			}
+			const yVal = wSum > 0 ? vSum / wSum : activeGenre.mean;
+			coords.push(`${x2026(p).toFixed(1)},${y2026(yVal).toFixed(1)}`);
+		}
+		return `M${coords.join(' L')}`;
+	});
+
+	// All-years 2016-2026 sparkline path
 	const sparkPath = $derived.by(() => {
 		if (!activeGenre) return '';
 		const pts = activeGenre.yearly
 			.filter((p) => p.count >= 1)
 			.map((p) => {
 				const idx = years.indexOf(p.year);
-				const x = SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right);
+				const x = SPAD.left + (idx / Math.max(1, years.length - 1)) * sInnerW;
 				const clamped = Math.max(4.5, Math.min(9.5, p.mean));
-				const y = SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom);
+				const y = SPAD.top + ((9.5 - clamped) / 5) * sInnerH;
 				return `${x.toFixed(1)},${y.toFixed(1)}`;
 			});
 		return pts.length > 1 ? `M${pts.join(' L')}` : '';
 	});
 
+	function pickClosest2026Dot(clientX: number, clientY: number): WatchEntry | null {
+		if (!sparkSvgEl || active2026Entries.length === 0) return null;
+		const rect = sparkSvgEl.getBoundingClientRect();
+		const rx = ((clientX - rect.left) / rect.width) * SW;
+		const ry = ((clientY - rect.top) / rect.height) * SH;
+		let best: WatchEntry | null = null;
+		let bestD = 900;
+		for (const e of active2026Entries) {
+			const dx = x2026(e.year_progress) - rx;
+			const dy = y2026(e.rating) - ry;
+			const d = dx * dx + dy * dy;
+			if (d < bestD) {
+				bestD = d;
+				best = e;
+			}
+		}
+		return best;
+	}
+
+	function onSparkMove(e: PointerEvent) {
+		if (e.pointerType !== 'mouse' || scope !== '2026') return;
+		activeDot = pickClosest2026Dot(e.clientX, e.clientY);
+	}
+
+	function onSparkLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		activeDot = null;
+	}
+
+	function onSparkClick(e: MouseEvent) {
+		if (scope !== '2026') return;
+		const hit = pickClosest2026Dot(e.clientX, e.clientY);
+		activeDot = hit && activeDot?.id === hit.id ? null : hit;
+	}
+
 	function onRowEnter(e: PointerEvent, genre: string) {
 		if (e.pointerType !== 'mouse') return;
 		hoveredGenre = genre;
+		activeDot = null;
 	}
 
 	function onListLeave(e: PointerEvent) {
@@ -205,7 +305,7 @@
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<g
 					class="genre-row"
-					onclick={() => (selectedGenre = g.genre)}
+					onclick={() => selectGenre(g.genre)}
 					onpointerenter={(e) => onRowEnter(e, g.genre)}
 				>
 					<rect
@@ -277,68 +377,159 @@
 			</div>
 
 			<div class="sp-trend">
-				<span class="mono sp-label">By year</span>
-				<svg
-					viewBox="0 0 {SW} {SH}"
-					class="spark-svg"
-					role="img"
-					aria-label="{activeGenre.genre} score by year"
-				>
-					{#each [5, 7, 9] as t}
-						{const y = $derived(SPAD.top + ((9.5 - t) / 5) * (SH - SPAD.top - SPAD.bottom))}
+				<!-- Fixed-height plot header so tapping dots never shifts the SVG -->
+				<div class="sp-plot-head">
+					{#if scope === '2026' && activeDot}
+						<a
+							class="serif sp-dot-title"
+							href={imdbUrl(activeDot.tconst)}
+							target="_blank"
+							rel="noreferrer"
+						>
+							{activeDot.title}
+						</a>
+						<span class="mono sp-dot-meta">
+							#{activeDot.watched_order} ·
+							<strong style:color={genreTone(activeGenre.mean)}>
+								{fmtRating(activeDot.rating)}
+							</strong>
+						</span>
+					{:else}
+						<span class="mono sp-label">
+							{scope === '2026' ? 'Across 2026' : 'By year'}
+						</span>
+					{/if}
+				</div>
+
+				{#if scope === '2026'}
+					<!-- svelte-ignore a11y_click_events_have_key_events -->
+					<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+					<svg
+						bind:this={sparkSvgEl}
+						viewBox="0 0 {SW} {SH}"
+						class="spark-svg is-interactive"
+						role="img"
+						aria-label="{activeGenre.genre} scores across 2026"
+						onpointermove={onSparkMove}
+						onpointerleave={onSparkLeave}
+						onclick={onSparkClick}
+					>
+						{#each [2, 6, 10] as t}
+							{const y = $derived(y2026(t))}
+							<line
+								x1={SPAD.left}
+								x2={SW - SPAD.right}
+								y1={y}
+								y2={y}
+								stroke="var(--rule)"
+								stroke-dasharray="2 4"
+							/>
+							<text x={SPAD.left - 8} y={y + 3.5} text-anchor="end" class="axis-label-faint">
+								{t}
+							</text>
+						{/each}
+
+						<!-- 2026 overall average baseline -->
 						<line
 							x1={SPAD.left}
 							x2={SW - SPAD.right}
-							y1={y}
-							y2={y}
-							stroke="var(--rule)"
-							stroke-dasharray="2 4"
+							y1={y2026(refAvg)}
+							y2={y2026(refAvg)}
+							stroke="var(--ink-faint)"
+							stroke-dasharray="4 4"
+							opacity="0.7"
 						/>
-						<text x={SPAD.left - 8} y={y + 3.5} text-anchor="end" class="axis-label-faint">
-							{t}
-						</text>
-					{/each}
 
-					<path
-						d={sparkPath}
-						fill="none"
-						stroke={genreTone(activeGenre.mean)}
-						stroke-width="2.2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-					/>
-
-					{#each activeGenre.yearly as pt}
-						{const idx = $derived(years.indexOf(pt.year))}
-						{const x = $derived(
-							SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right)
-						)}
-						{const clamped = $derived(Math.max(4.5, Math.min(9.5, pt.mean)))}
-						{const y = $derived(
-							SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom)
-						)}
-						{const isLatest = $derived(scope === '2026' && pt.year === latestYear)}
-						<circle
-							cx={x}
-							cy={y}
-							r={isLatest ? 5 : 3}
-							fill={genreTone(activeGenre.mean)}
-							stroke={isLatest ? 'var(--ink)' : 'none'}
-							stroke-width={isLatest ? 1.5 : 0}
-						/>
-						{#if idx % 2 === 0 || pt.year === 2026}
-							<text
-								x={x}
-								y={SH - 4}
-								text-anchor="middle"
-								class="axis-label-faint"
-								fill={isLatest ? 'var(--vermilion)' : undefined}
-							>
-								{pt.year === 2016 || pt.year === 2026 ? pt.year : `'${String(pt.year).slice(2)}`}
-							</text>
+						<!-- Local 2026 trendline -->
+						{#if trend2026Path}
+							<path
+								d={trend2026Path}
+								fill="none"
+								stroke={genreTone(activeGenre.mean)}
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								opacity={active2026Entries.length > 7 ? 0.9 : 0.6}
+							/>
 						{/if}
-					{/each}
-				</svg>
+
+						<!-- Every 2026 watch in this genre -->
+						{#each active2026Entries as entry (entry.id)}
+							{const isSel = $derived(activeDot?.id === entry.id)}
+							{const baseR = $derived(
+								active2026Entries.length > 35 ? 2.6 : active2026Entries.length > 16 ? 3.2 : 4.0
+							)}
+							<circle
+								cx={x2026(entry.year_progress)}
+								cy={y2026(entry.rating)}
+								r={isSel ? baseR + 2 : baseR}
+								fill={genreTone(activeGenre.mean)}
+								stroke={isSel ? 'var(--ink)' : 'var(--paper-deep)'}
+								stroke-width={isSel ? 1.8 : 0.8}
+								opacity={activeDot && !isSel ? 0.35 : active2026Entries.length > 25 ? 0.72 : 0.95}
+							/>
+						{/each}
+
+						{#each [
+							{ label: 'Early 2026', p: 0, anchor: 'start' },
+							{ label: 'Mid', p: 0.5, anchor: 'middle' },
+							{ label: 'Late 2026', p: 1, anchor: 'end' }
+						] as tick}
+							<text
+								x={x2026(tick.p)}
+								y={SH - 5}
+								text-anchor={tick.anchor}
+								class="axis-label-faint"
+							>
+								{tick.label}
+							</text>
+						{/each}
+					</svg>
+				{:else}
+					<svg
+						viewBox="0 0 {SW} {SH}"
+						class="spark-svg"
+						role="img"
+						aria-label="{activeGenre.genre} score by year"
+					>
+						{#each [5, 7, 9] as t}
+							{const y = $derived(SPAD.top + ((9.5 - t) / 5) * sInnerH)}
+							<line
+								x1={SPAD.left}
+								x2={SW - SPAD.right}
+								y1={y}
+								y2={y}
+								stroke="var(--rule)"
+								stroke-dasharray="2 4"
+							/>
+							<text x={SPAD.left - 8} y={y + 3.5} text-anchor="end" class="axis-label-faint">
+								{t}
+							</text>
+						{/each}
+
+						<path
+							d={sparkPath}
+							fill="none"
+							stroke={genreTone(activeGenre.mean)}
+							stroke-width="2.2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/>
+
+						{#each activeGenre.yearly as pt}
+							{const idx = $derived(years.indexOf(pt.year))}
+							{const x = $derived(SPAD.left + (idx / Math.max(1, years.length - 1)) * sInnerW)}
+							{const clamped = $derived(Math.max(4.5, Math.min(9.5, pt.mean)))}
+							{const y = $derived(SPAD.top + ((9.5 - clamped) / 5) * sInnerH)}
+							<circle cx={x} cy={y} r="3" fill={genreTone(activeGenre.mean)} />
+							{#if idx % 2 === 0 || pt.year === 2026}
+								<text x={x} y={SH - 5} text-anchor="middle" class="axis-label-faint">
+									{pt.year === 2016 || pt.year === 2026 ? pt.year : `'${String(pt.year).slice(2)}`}
+								</text>
+							{/if}
+						{/each}
+					</svg>
+				{/if}
 			</div>
 
 			{#if activeGenre.top_titles.length > 0}
@@ -427,7 +618,7 @@
 		border-radius: 4px;
 		display: flex;
 		flex-direction: column;
-		gap: 1.4rem;
+		gap: 1.35rem;
 	}
 
 	.spotlight-head {
@@ -463,19 +654,53 @@
 		color: var(--ink-muted);
 	}
 
+	/* Fixed-height plot header so tapping dots in 2026 plot never shifts the SVG */
+	.sp-plot-head {
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+		gap: 0.15rem;
+		height: 2.85rem;
+		margin-bottom: 0.35rem;
+		overflow: hidden;
+	}
+
 	.sp-label {
 		display: block;
 		font-size: 0.68rem;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		color: var(--ink-muted);
+	}
+
+	.sp-favorites .sp-label {
 		margin-bottom: 0.55rem;
+	}
+
+	.sp-dot-title {
+		font-size: 0.96rem;
+		line-height: 1.2;
+		color: var(--ink);
+		display: -webkit-box;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+
+	.sp-dot-meta {
+		font-size: 0.72rem;
+		color: var(--ink-muted);
 	}
 
 	.spark-svg {
 		width: 100%;
 		height: auto;
 		display: block;
+	}
+
+	.spark-svg.is-interactive {
+		cursor: crosshair;
 	}
 
 	.fav-list {

@@ -167,6 +167,7 @@
 <div class="crowd-grid">
 	<!-- Left: You vs IMDb Scatter -->
 	<div class="scatter-col">
+		<!-- Fixed-height readout slot: graph stays anchored even on 2-line titles -->
 		<div class="scatter-readout">
 			{#if hoveredEntry}
 				<a
@@ -416,29 +417,37 @@
 		}
 	}
 
+	/* Fixed-height readout so tapping long titles never shifts the scatter plot */
 	.scatter-readout {
 		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.35rem 1rem;
-		min-height: 1.85rem;
-		margin-bottom: 0.45rem;
+		flex-direction: column;
+		justify-content: flex-end;
+		gap: 0.22rem;
+		height: 4.35rem;
+		margin-bottom: 0.5rem;
+		overflow: hidden;
 	}
 
 	.sc-kicker {
-		font-size: 0.72rem;
+		font-size: 0.74rem;
 		color: var(--ink-muted);
 	}
 
 	.sc-title {
-		font-size: 1.05rem;
+		font-size: 1.02rem;
 		font-weight: 500;
+		line-height: 1.22;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 
 	.sc-meta {
-		font-size: 0.76rem;
+		font-size: 0.75rem;
 		color: var(--ink-muted);
+		white-space: nowrap;
 	}
 
 	.scatter-svg {
