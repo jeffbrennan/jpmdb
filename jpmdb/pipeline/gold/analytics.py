@@ -35,6 +35,7 @@ class WatchEntry(BaseModel):
     rating: float
     imdb: float | None
     imdb_diff: float | None
+    imdb_is_season: bool
     votes: int | None
     trend_micro: float
     trend_macro: float
@@ -46,9 +47,11 @@ class WatchEntry(BaseModel):
 class HighlightRef(BaseModel):
     id: str
     title: str
+    tconst: str
     rating: float
     imdb: float | None
     start_year: int | None
+    watched_year: int
     format: str
 
 
@@ -121,6 +124,7 @@ class GenreProfile(BaseModel):
     pct_high: float
     pct_low: float
     yearly: list[dict[str, float | int]]
+    top_titles: list[HighlightRef]
 
 
 class RatingBucketYear(BaseModel):
@@ -137,6 +141,7 @@ class ExtremeEntry(BaseModel):
     start_year: int | None
     rating: float
     imdb: float
+    imdb_is_season: bool
     diff: float
     votes: int | None
 
@@ -155,6 +160,8 @@ class MetaSummary(BaseModel):
     new_mean: float
     nostalgia_mean: float
     median_release_age: float
+    top_latest: list[HighlightRef]
+    top_nostalgia_latest: list[HighlightRef]
 
 
 class JpmdbAnalyticsBundle(BaseModel):
@@ -175,6 +182,17 @@ def _round(val: float | None, digits: int = 3) -> float | None:
     if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
         return None
     return round(float(val), digits)
+
+
+def gaussian_smooth(y: np.ndarray, sigma: float = 2.5) -> np.ndarray:
+    """Responsive Gaussian kernel smoother that faithfully tracks local streaks and slumps."""
+    n = len(y)
+    if n <= 2 or sigma <= 0:
+        return y.astype(float).copy()
+    idx = np.arange(n, dtype=float)
+    d = idx[:, None] - idx[None, :]
+    w = np.exp(-0.5 * (d / sigma) ** 2)
+    return (w @ y.astype(float)) / w.sum(axis=1)
 
 
 def lowess_smooth(
@@ -263,6 +281,7 @@ def build_duckdb_analytical_views(conn: duckdb.DuckDBPyConnection) -> None:
                 genres,
                 CAST(rating AS DOUBLE) AS rating,
                 CAST(averageRating AS DOUBLE) AS imdb,
+                COALESCE(imdb_is_season, FALSE) AS imdb_is_season,
                 CAST(numVotes AS BIGINT) AS votes,
                 ROW_NUMBER() OVER (ORDER BY watched_year, watched_order) - 1 AS idx,
                 COUNT(*) OVER (PARTITION BY watched_year) AS year_total
@@ -431,6 +450,19 @@ def _compute_rolling_band(
     return p25, p75
 
 
+def _to_highlight(e: WatchEntry) -> HighlightRef:
+    return HighlightRef(
+        id=e.id,
+        title=e.title,
+        tconst=e.tconst,
+        rating=e.rating,
+        imdb=e.imdb,
+        start_year=e.start_year,
+        watched_year=e.watched_year,
+        format=e.format,
+    )
+
+
 @timeit
 def build_analytics_bundle() -> JpmdbAnalyticsBundle:
     db_path = DATA_DIR / "jpmdb.duckdb"
@@ -447,18 +479,18 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
     ratings_arr = entries_pl["rating"].to_numpy().astype(float)
     idx_arr = entries_pl["idx"].to_numpy().astype(float)
 
-    micro_trend = lowess_smooth(ratings_arr, idx_arr, frac=0.032)
-    macro_trend = lowess_smooth(ratings_arr, idx_arr, frac=0.11)
+    # Responsive Gaussian local trendlines (no outlier-ignoring biweight pass)
+    micro_trend = gaussian_smooth(ratings_arr, sigma=14.0)
+    macro_trend = lowess_smooth(ratings_arr, idx_arr, frac=0.11, it=0)
     rolling_p25, rolling_p75 = _compute_rolling_band(ratings_arr, window=27)
 
-    # Per-year intra-year LOWESS curve
+    # Per-year responsive local curve (sigma=2.5 watches tracks streaks & slumps cleanly)
     year_trend = np.zeros(len(ratings_arr), dtype=float)
     years_arr = entries_pl["watched_year"].to_numpy()
     for yr in sorted(set(int(y) for y in years_arr)):
         mask = years_arr == yr
         yr_ratings = ratings_arr[mask]
-        yr_x = np.arange(len(yr_ratings), dtype=float)
-        year_trend[mask] = lowess_smooth(yr_ratings, yr_x, frac=0.18)
+        year_trend[mask] = gaussian_smooth(yr_ratings, sigma=2.5)
 
     entries_enriched = entries_pl.with_columns(
         pl.Series("trend_micro", micro_trend),
@@ -508,6 +540,7 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
                 rating=round(float(row["rating"]), 2),
                 imdb=_round(row["imdb"], 2),
                 imdb_diff=_round(row["imdb_diff"], 2),
+                imdb_is_season=bool(row["imdb_is_season"]),
                 votes=int(row["votes"]) if row["votes"] is not None else None,
                 trend_micro=round(float(row["trend_micro"]), 3),
                 trend_macro=round(float(row["trend_macro"]), 3),
@@ -554,22 +587,8 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
                 new_mean=_round(row["new_mean"], 3),
                 nostalgia_share=round(float(row["nostalgia_share"]), 4),
                 nostalgia_mean=_round(row["nostalgia_mean"], 3),
-                peak=HighlightRef(
-                    id=peak_e.id,
-                    title=peak_e.title,
-                    rating=peak_e.rating,
-                    imdb=peak_e.imdb,
-                    start_year=peak_e.start_year,
-                    format=peak_e.format,
-                ),
-                trough=HighlightRef(
-                    id=trough_e.id,
-                    title=trough_e.title,
-                    rating=trough_e.rating,
-                    imdb=trough_e.imdb,
-                    start_year=trough_e.start_year,
-                    format=trough_e.format,
-                ),
+                peak=_to_highlight(peak_e),
+                trough=_to_highlight(trough_e),
             )
         )
 
@@ -629,20 +648,33 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
             }
         )
 
-    genres = [
-        GenreProfile(
-            genre=str(r["genre"]),
-            count=int(r["count"]),
-            mean=round(float(r["mean"]), 3),
-            median=round(float(r["median"]), 2),
-            std=round(float(r["std"]), 3),
-            mean_diff=_round(r["mean_diff"], 3),
-            pct_high=round(float(r["pct_high"]), 4),
-            pct_low=round(float(r["pct_low"]), 4),
-            yearly=genre_yearly_map.get(str(r["genre"]), []),
+    entries_by_genre: dict[str, list[WatchEntry]] = {}
+    for e in entries:
+        for g_name in e.genres:
+            entries_by_genre.setdefault(g_name, []).append(e)
+
+    genres = []
+    for r in genre_stats.to_dicts():
+        g_name = str(r["genre"])
+        g_top = sorted(
+            entries_by_genre.get(g_name, []),
+            key=lambda e: (e.rating, e.watched_year, e.votes or 0),
+            reverse=True,
+        )[:4]
+        genres.append(
+            GenreProfile(
+                genre=g_name,
+                count=int(r["count"]),
+                mean=round(float(r["mean"]), 3),
+                median=round(float(r["median"]), 2),
+                std=round(float(r["std"]), 3),
+                mean_diff=_round(r["mean_diff"], 3),
+                pct_high=round(float(r["pct_high"]), 4),
+                pct_low=round(float(r["pct_low"]), 4),
+                yearly=genre_yearly_map.get(g_name, []),
+                top_titles=[_to_highlight(e) for e in g_top],
+            )
         )
-        for r in genre_stats.to_dicts()
-    ]
 
     # Per-year 10-bin histograms (0-1, 1-2, ..., 9-10)
     rating_histograms: list[RatingBucketYear] = []
@@ -668,6 +700,7 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
             start_year=e.start_year,
             rating=e.rating,
             imdb=e.imdb or 0.0,
+            imdb_is_season=e.imdb_is_season,
             diff=e.imdb_diff or 0.0,
             votes=e.votes,
         )
@@ -685,6 +718,7 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
             start_year=e.start_year,
             rating=e.rating,
             imdb=e.imdb or 0.0,
+            imdb_is_season=e.imdb_is_season,
             diff=e.imdb_diff or 0.0,
             votes=e.votes,
         )
@@ -700,10 +734,27 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
     age_vals = [e.release_age for e in entries if e.release_age is not None]
 
     years_sorted = sorted(by_year.keys())
+    latest_yr = years_sorted[-1]
+    latest_entries = by_year[latest_yr]
+    top_latest = [
+        _to_highlight(e)
+        for e in sorted(
+            latest_entries, key=lambda x: (x.rating, x.votes or 0), reverse=True
+        )[:5]
+    ]
+    top_nostalgia_latest = [
+        _to_highlight(e)
+        for e in sorted(
+            [e for e in latest_entries if e.age_bucket == "Nostalgia"],
+            key=lambda x: (x.rating, x.votes or 0),
+            reverse=True,
+        )[:4]
+    ]
+
     meta = MetaSummary(
         total_watches=len(entries),
         years=years_sorted,
-        latest_year=years_sorted[-1],
+        latest_year=latest_yr,
         overall_mean=round(float(np.mean(ratings_arr)), 3),
         overall_median=round(float(np.median(ratings_arr)), 2),
         overall_std=round(float(np.std(ratings_arr, ddof=1)), 3),
@@ -714,6 +765,8 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
         new_mean=round(float(np.mean(new_ratings)), 3),
         nostalgia_mean=round(float(np.mean(nost_ratings)), 3),
         median_release_age=round(float(np.median(age_vals)), 1),
+        top_latest=top_latest,
+        top_nostalgia_latest=top_nostalgia_latest,
     )
 
     return JpmdbAnalyticsBundle(
@@ -759,22 +812,17 @@ def build_analytics_bundle() -> JpmdbAnalyticsBundle:
 
 def export_analytics_json(out_path: Path | None = None) -> Path:
     target = out_path or DEFAULT_EXPORT_PATH
-    bundle = build_analytics_bundle()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps(bundle.model_dump(), separators=(",", ":")),
-        encoding="utf-8",
-    )
+    bundle = build_analytics_bundle()
+    payload = bundle.model_dump(mode="json")
+    target.write_text(json.dumps(payload, separators=(",", ":")))
     size_kb = target.stat().st_size / 1024
     print(
-        f"Exported analytics bundle ({bundle.meta.total_watches} watches, {size_kb:.1f} KB) to {target}"
+        f"Exported analytics bundle to {target} "
+        f"({bundle.meta.total_watches} watches, {size_kb:.1f} KB)"
     )
     return target
 
 
-def main() -> None:
-    export_analytics_json()
-
-
 if __name__ == "__main__":
-    main()
+    export_analytics_json()
