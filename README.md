@@ -5,7 +5,7 @@ A personalized movie and television database for my friend Juan — tracking 2,0
 ## Architecture
 
 - **Data Pipeline (`jpmdb/pipeline/`)**: Managed with `uv`, type-checked with `ty`, linted with `ruff`, and powered by `polars`, `deltalake`, `duckdb`, `numpy`, and `pydantic`.
-- **Frontend (`frontend/`)**: Static SvelteKit (Svelte 5) editorial monograph built around five interactive visual plates plus a searchable watch ledger, served via `nginx` in Docker.
+- **Frontend (`frontend/`)**: Static SvelteKit (Svelte 5) year-in-review built from animated SVG scenes plus a searchable watch ledger, served via `nginx` in Docker.
 
 ## Data Pipeline
 
@@ -49,14 +49,21 @@ npm run check    # svelte-check + TypeScript
 npm run build    # static production build -> frontend/build/
 ```
 
-### Plates
+### Scenes
 
-1. **Plate I · Chronological Barometer**: All watches in exact order with rolling IQR band, Cleveland LOWESS mood wave, per-year zoom, color lenses (Medium, Release Era, vs IMDb), and scrubbable archival readout.
-2. **Plate II · Film vs. Television**: Synchronized annual medium-share ribbon and TV-vs-Film rating gap dumbbell timeline.
-3. **Plate III · New vs. Nostalgia**: Annual New Releases vs. Nostalgia (16+ yrs) trajectory, continuous release-age LOWESS curve, and decade-raid matrix.
-4. **Plate IV · Against the Crowd**: Juan vs. IMDb parity scatter plot and contrarian extremes list.
-5. **Plate V · Genre & Annual Shape**: Genre mean/spread temperature plot with interactive 11-year sparkline and annual rating distribution ridgelines.
-6. **Index · Complete Archive**: Searchable, filterable, sortable ledger of every watch with direct IMDb links.
+Every watch is a popcorn kernel: golden at 9 and up, burnt under 5. Headlines and the wedding picks are hand-written for 2026 and need a fresh pass each year; every figure is computed from the bundle.
+
+1. **Clapperboard and popcorn bucket**: the clap sets off the popcorn, one kernel per watch, tappable, and sortable into a score histogram.
+2. **Everything you watched**: every watch in order with the mood wave and the best and worst ten-in-a-row. Any year can be selected.
+3. **Lowest rated year**: yearly average and middle half of scores.
+4. **Genres**: this year's range against the usual average. Tapping a genre opens its stats, yearly average, and every title from the year, and each title opens its own details.
+5. **Horror**: a ghost per horror watch, plus the yearly horror average.
+6. **Old vs. new**: yearly averages for 16+ year old titles and new releases, and the best old finds.
+7. **TV**: shows watched per year. Tapping a year lists its shows.
+8. **vs. IMDb**: the five biggest gaps in each direction.
+9. **Top five**: original SVG posters, keyed by IMDb id in `TopFive.svelte`.
+10. **The whole list**: searchable (title, director, cast, genre, year), filterable, sortable ledger. Each row has an icon for its most telling genre (`genres.ts`). Tapping one opens its director, cast, ratings, and related watches.
+11. **Wedding invite**: a sealed envelope with five unlogged movies about happy couples and a countdown to the ceremony (time set in `Countdown.svelte`).
 
 ## Quality & Deployment
 
