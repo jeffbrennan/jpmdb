@@ -400,6 +400,7 @@
 	}
 
 	.vlist-viewport {
+		min-height: min(620px, 70vh);
 		max-height: min(620px, 70vh);
 		overflow-y: auto;
 		overscroll-behavior: auto;
