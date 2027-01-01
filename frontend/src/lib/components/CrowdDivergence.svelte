@@ -97,13 +97,13 @@
 
 	let svgEl = $state<SVGSVGElement | null>(null);
 
-	function handlePointerMove(event: PointerEvent) {
-		if (!svgEl) return;
+	function pickClosestDot(clientX: number, clientY: number): WatchEntry | null {
+		if (!svgEl) return null;
 		const rect = svgEl.getBoundingClientRect();
-		const rx = ((event.clientX - rect.left) / rect.width) * W;
-		const ry = ((event.clientY - rect.top) / rect.height) * H;
+		const rx = ((clientX - rect.left) / rect.width) * W;
+		const ry = ((clientY - rect.top) / rect.height) * H;
 		let best: WatchEntry | null = null;
-		let bestD = 320;
+		let bestD = 360;
 		for (const e of scatterEntries) {
 			if (e.imdb === null) continue;
 			if (activeBucket && diffBucket(e.imdb_diff) !== activeBucket) continue;
@@ -115,11 +115,35 @@
 				best = e;
 			}
 		}
-		hoveredEntry = best;
+		return best;
+	}
+
+	function handlePointerMove(event: PointerEvent) {
+		if (event.pointerType !== 'mouse') return;
+		hoveredEntry = pickClosestDot(event.clientX, event.clientY);
+	}
+
+	function handlePointerLeave(event: PointerEvent) {
+		if (event.pointerType !== 'mouse') return;
+		hoveredEntry = null;
+	}
+
+	function handleSvgClick(event: MouseEvent) {
+		hoveredEntry = pickClosestDot(event.clientX, event.clientY);
 	}
 
 	function togglePin(b: DiffBucket) {
 		pinnedBucket = pinnedBucket === b ? null : b;
+	}
+
+	function onLegendEnter(e: PointerEvent, b: DiffBucket) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredBucket = b;
+	}
+
+	function onLegendLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredBucket = null;
 	}
 
 	const BUCKETS: { key: DiffBucket; label: string; color: string }[] = [
@@ -170,6 +194,8 @@
 			{/if}
 		</div>
 
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<svg
 			bind:this={svgEl}
 			viewBox="0 0 {W} {H}"
@@ -177,7 +203,8 @@
 			role="img"
 			aria-label="Scatter plot comparing your score to IMDb"
 			onpointermove={handlePointerMove}
-			onpointerleave={() => (hoveredEntry = null)}
+			onpointerleave={handlePointerLeave}
+			onclick={handleSvgClick}
 		>
 			{#each [2, 4, 6, 8, 10] as t}
 				<line
@@ -288,8 +315,8 @@
 							activeBucket !== null && activeBucket !== b.key && 'is-dim'
 						]}
 						aria-pressed={pinnedBucket === b.key}
-						onpointerenter={() => (hoveredBucket = b.key)}
-						onpointerleave={() => (hoveredBucket = null)}
+						onpointerenter={(e) => onLegendEnter(e, b.key)}
+						onpointerleave={onLegendLeave}
 						onclick={() => togglePin(b.key)}
 					>
 						<span class="swatch" style:background={b.color}></span>
@@ -300,7 +327,7 @@
 		</div>
 	</div>
 
-	<!-- Right: Biggest Hot Takes -->
+	<!-- Right: Biggest Gaps -->
 	<div class="extremes-col">
 		<div class="extremes-head">
 			<span class="mono ext-kicker">Biggest gaps</span>
@@ -310,7 +337,7 @@
 					aria-pressed={extremeTab === 'loves'}
 					onclick={() => (extremeTab = 'loves')}
 				>
-					Loved more
+					Liked more
 				</button>
 				<button
 					class="tab-btn"

@@ -1,22 +1,100 @@
 <script lang="ts">
 	import { fmtRating, imdbUrl, jpmdb } from '$lib/data';
+	import type { GenreProfile, HighlightRef } from '$lib/types';
 
-	let selectedGenre = $state<string>(jpmdb.genres[0]?.genre ?? 'Documentary');
+	const latestYear = jpmdb.meta.latest_year;
+	const latestSummary = jpmdb.yearly[jpmdb.yearly.length - 1];
+	const years = jpmdb.meta.years;
+
+	// Build 2026-first genre stats directly from 2026 entries while retaining the 11-year sparkline
+	const historicByGenre = new Map<string, GenreProfile>(
+		jpmdb.genres.map((g) => [g.genre, g])
+	);
+
+	const genres2026: GenreProfile[] = (() => {
+		const map = new Map<
+			string,
+			{ ratings: number[]; titles: HighlightRef[] }
+		>();
+		for (const e of jpmdb.entries) {
+			if (e.watched_year !== latestYear) continue;
+			for (const g of e.genres) {
+				let bucket = map.get(g);
+				if (!bucket) {
+					bucket = { ratings: [], titles: [] };
+					map.set(g, bucket);
+				}
+				bucket.ratings.push(e.rating);
+				bucket.titles.push({
+					id: e.id,
+					title: e.title,
+					tconst: e.tconst,
+					rating: e.rating,
+					imdb: e.imdb,
+					watched_year: e.watched_year,
+					start_year: e.start_year,
+					format: e.format
+				});
+			}
+		}
+
+		const rows: GenreProfile[] = [];
+		for (const [genre, bucket] of map.entries()) {
+			if (bucket.ratings.length < 5) continue;
+			const mean =
+				bucket.ratings.reduce((s, r) => s + r, 0) / bucket.ratings.length;
+			const topTitles = [...bucket.titles]
+				.sort((a, b) => b.rating - a.rating)
+				.slice(0, 4);
+			const hist = historicByGenre.get(genre);
+			const yearly = hist?.yearly ?? [
+				{ year: latestYear, count: bucket.ratings.length, mean }
+			];
+			rows.push({
+				genre,
+				count: bucket.ratings.length,
+				mean,
+				median: mean,
+				std: 0,
+				mean_diff: null,
+				pct_high: 0,
+				pct_low: 0,
+				yearly,
+				top_titles: topTitles
+			});
+		}
+		return rows.sort((a, b) => b.mean - a.mean);
+	})();
+
+	let scope = $state<'2026' | 'all'>('2026');
+	let selectedGenre = $state<string>(genres2026[0]?.genre ?? 'Documentary');
 	let hoveredGenre = $state<string | null>(null);
 
-	const activeGenreName = $derived(hoveredGenre ?? selectedGenre);
-	const activeGenre = $derived(
-		jpmdb.genres.find((g) => g.genre === activeGenreName) ?? jpmdb.genres[0]
-	);
+	const activeList = $derived(scope === '2026' ? genres2026 : jpmdb.genres);
+	const refAvg = $derived(scope === '2026' ? latestSummary.mean : jpmdb.meta.overall_mean);
+
+	const activeGenre = $derived.by(() => {
+		const target = hoveredGenre ?? selectedGenre;
+		return activeList.find((g) => g.genre === target) ?? activeList[0];
+	});
+
+	function setScope(next: '2026' | 'all') {
+		scope = next;
+		hoveredGenre = null;
+		const list = next === '2026' ? genres2026 : jpmdb.genres;
+		if (!list.some((g) => g.genre === selectedGenre)) {
+			selectedGenre = list[0]?.genre ?? 'Documentary';
+		}
+	}
 
 	// Left: ranked horizontal lollipop bars
 	const GW = 540;
 	const ROW_H = 31;
-	const GPAD = { top: 20, right: 56, bottom: 26, left: 108 };
-	const GH = GPAD.top + GPAD.bottom + jpmdb.genres.length * ROW_H;
+	const GPAD = { top: 22, right: 56, bottom: 26, left: 108 };
+	const GH = $derived(GPAD.top + GPAD.bottom + activeList.length * ROW_H);
 	const gInnerW = GW - GPAD.left - GPAD.right;
 
-	const MIN_SCORE = 5.5;
+	const MIN_SCORE = $derived(scope === '2026' ? 5.0 : 5.5);
 	const MAX_SCORE = 8.5;
 
 	function gx(v: number): number {
@@ -25,9 +103,10 @@
 	}
 
 	function genreTone(avg: number): string {
-		if (avg >= 7.45) return 'var(--vermilion)';
-		if (avg >= 7.1) return 'var(--ochre)';
-		if (avg >= 6.85) return 'var(--sage)';
+		const delta = avg - refAvg;
+		if (delta >= 0.4) return 'var(--vermilion)';
+		if (delta >= 0.05) return 'var(--ochre)';
+		if (delta >= -0.3) return 'var(--sage)';
 		return 'var(--cobalt)';
 	}
 
@@ -35,7 +114,6 @@
 	const SW = 440;
 	const SH = 104;
 	const SPAD = { top: 14, right: 16, bottom: 22, left: 30 };
-	const years = jpmdb.meta.years;
 
 	const sparkPath = $derived.by(() => {
 		if (!activeGenre) return '';
@@ -50,7 +128,28 @@
 			});
 		return pts.length > 1 ? `M${pts.join(' L')}` : '';
 	});
+
+	function onRowEnter(e: PointerEvent, genre: string) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredGenre = genre;
+	}
+
+	function onListLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredGenre = null;
+	}
 </script>
+
+<div class="control-strip">
+	<div class="tab-group" role="group" aria-label="Timeframe">
+		<button class="tab-btn" aria-pressed={scope === '2026'} onclick={() => setScope('2026')}>
+			2026
+		</button>
+		<button class="tab-btn" aria-pressed={scope === 'all'} onclick={() => setScope('all')}>
+			All years
+		</button>
+	</div>
+</div>
 
 <div class="genre-grid">
 	<!-- Left: Ranked Favorite Genres -->
@@ -63,10 +162,10 @@
 			viewBox="0 0 {GW} {GH}"
 			class="rank-svg"
 			role="img"
-			aria-label="Your average score across genres from Documentary to Horror"
-			onpointerleave={() => (hoveredGenre = null)}
+			aria-label="Your average score by genre"
+			onpointerleave={onListLeave}
 		>
-			{#each [6, 7, 8] as t}
+			{#each scope === '2026' ? [5, 6, 7, 8] : [6, 7, 8] as t}
 				<line
 					x1={gx(t)}
 					x2={gx(t)}
@@ -80,25 +179,25 @@
 				</text>
 			{/each}
 
-			<!-- Overall average reference line -->
+			<!-- Scope average reference line -->
 			<line
-				x1={gx(jpmdb.meta.overall_mean)}
-				x2={gx(jpmdb.meta.overall_mean)}
+				x1={gx(refAvg)}
+				x2={gx(refAvg)}
 				y1={GPAD.top - 4}
 				y2={GH - GPAD.bottom}
 				stroke="var(--ink-faint)"
 				stroke-dasharray="4 4"
 			/>
 			<text
-				x={gx(jpmdb.meta.overall_mean)}
+				x={gx(refAvg)}
 				y={GPAD.top - 8}
 				text-anchor="middle"
 				class="axis-label-faint"
 			>
-				avg {fmtRating(jpmdb.meta.overall_mean, 2)}
+				avg {fmtRating(refAvg, 2)}
 			</text>
 
-			{#each jpmdb.genres as g, idx}
+			{#each activeList as g, idx (g.genre)}
 				{const y = $derived(GPAD.top + idx * ROW_H + ROW_H / 2)}
 				{const isSel = $derived(g.genre === activeGenre.genre)}
 				{const color = $derived(genreTone(g.mean))}
@@ -107,7 +206,7 @@
 				<g
 					class="genre-row"
 					onclick={() => (selectedGenre = g.genre)}
-					onpointerenter={() => (hoveredGenre = g.genre)}
+					onpointerenter={(e) => onRowEnter(e, g.genre)}
 				>
 					<rect
 						x={0}
@@ -171,7 +270,9 @@
 				</h3>
 				<div class="sp-stats mono">
 					<span class="sp-big">{fmtRating(activeGenre.mean, 2)}</span>
-					<span class="sp-sub">{activeGenre.count} watched</span>
+					<span class="sp-sub">
+						{activeGenre.count} {scope === '2026' ? 'in 2026' : 'watched'}
+					</span>
 				</div>
 			</div>
 
@@ -209,12 +310,30 @@
 
 					{#each activeGenre.yearly as pt}
 						{const idx = $derived(years.indexOf(pt.year))}
-						{const x = $derived(SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right))}
+						{const x = $derived(
+							SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right)
+						)}
 						{const clamped = $derived(Math.max(4.5, Math.min(9.5, pt.mean)))}
-						{const y = $derived(SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom))}
-						<circle cx={x} cy={y} r="3" fill={genreTone(activeGenre.mean)} />
+						{const y = $derived(
+							SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom)
+						)}
+						{const isLatest = $derived(scope === '2026' && pt.year === latestYear)}
+						<circle
+							cx={x}
+							cy={y}
+							r={isLatest ? 5 : 3}
+							fill={genreTone(activeGenre.mean)}
+							stroke={isLatest ? 'var(--ink)' : 'none'}
+							stroke-width={isLatest ? 1.5 : 0}
+						/>
 						{#if idx % 2 === 0 || pt.year === 2026}
-							<text x={x} y={SH - 4} text-anchor="middle" class="axis-label-faint">
+							<text
+								x={x}
+								y={SH - 4}
+								text-anchor="middle"
+								class="axis-label-faint"
+								fill={isLatest ? 'var(--vermilion)' : undefined}
+							>
 								{pt.year === 2016 || pt.year === 2026 ? pt.year : `'${String(pt.year).slice(2)}`}
 							</text>
 						{/if}
@@ -224,7 +343,9 @@
 
 			{#if activeGenre.top_titles.length > 0}
 				<div class="sp-favorites">
-					<span class="mono sp-label">Top picks</span>
+					<span class="mono sp-label">
+						{scope === '2026' ? '2026 top picks' : 'Top picks'}
+					</span>
 					<ol class="fav-list">
 						{#each activeGenre.top_titles as item}
 							<li class="fav-row">
@@ -237,7 +358,7 @@
 									{item.title}
 								</a>
 								<span class="mono fav-meta">
-									{item.watched_year}
+									{scope === '2026' ? (item.start_year ?? '') : item.watched_year}
 									<strong style:color={genreTone(activeGenre.mean)}>
 										{fmtRating(item.rating)}
 									</strong>
@@ -303,6 +424,7 @@
 		padding: 1.4rem 1.5rem;
 		background: var(--paper-deep);
 		border: 1px solid var(--rule);
+		border-radius: 4px;
 		display: flex;
 		flex-direction: column;
 		gap: 1.4rem;

@@ -111,6 +111,26 @@
 	function togglePin(key: MediumKey) {
 		pinnedMedium = pinnedMedium === key ? null : key;
 	}
+
+	function onYearEnter(e: PointerEvent, yr: number) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredYear = yr;
+	}
+
+	function onYearLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredYear = null;
+	}
+
+	function onLegendEnter(e: PointerEvent, key: MediumKey) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredMedium = key;
+	}
+
+	function onLegendLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredMedium = null;
+	}
 </script>
 
 <div class="medium-readout mono">
@@ -145,7 +165,7 @@
 			class="panel-svg"
 			role="img"
 			aria-label="Share of movies, TV, shorts, and specials watched each year"
-			onpointerleave={() => (hoveredYear = null)}
+			onpointerleave={onYearLeave}
 		>
 			{#each [0, 0.25, 0.5, 0.75, 1] as p}
 				<line
@@ -176,8 +196,12 @@
 			{#each years as yr, i}
 				{const x = $derived(xPos(i))}
 				{const colW = $derived(innerW / (years.length - 1))}
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<g onpointerenter={() => (hoveredYear = yr)}>
+				<g
+					onpointerenter={(e) => onYearEnter(e, yr)}
+					onclick={() => (hoveredYear = hoveredYear === yr ? null : yr)}
+				>
 					<rect
 						x={x - colW / 2}
 						y={PAD.top}
@@ -223,7 +247,7 @@
 			class="panel-svg"
 			role="img"
 			aria-label="Average score for TV versus Movies from 2016 to 2026"
-			onpointerleave={() => (hoveredYear = null)}
+			onpointerleave={onYearLeave}
 		>
 			{#each [6, 7, 8, 9] as r}
 				<line
@@ -286,8 +310,12 @@
 				{const yT = $derived(yRate(y.tv_mean ?? 7.5))}
 				{const isActive = $derived(y.year === activeYear.year)}
 				{const colW = $derived(innerW / (years.length - 1))}
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<g onpointerenter={() => (hoveredYear = y.year)}>
+				<g
+					onpointerenter={(e) => onYearEnter(e, y.year)}
+					onclick={() => (hoveredYear = hoveredYear === y.year ? null : y.year)}
+				>
 					<rect
 						x={x - colW / 2}
 						y={PAD.top}
@@ -363,8 +391,8 @@
 					activeMedium !== null && activeMedium !== fmt.key && 'is-dim'
 				]}
 				aria-pressed={pinnedMedium === fmt.key}
-				onpointerenter={() => (hoveredMedium = fmt.key)}
-				onpointerleave={() => (hoveredMedium = null)}
+				onpointerenter={(e) => onLegendEnter(e, fmt.key)}
+				onpointerleave={onLegendLeave}
 				onclick={() => togglePin(fmt.key)}
 			>
 				<span class="swatch" style:background={fmt.color}></span>

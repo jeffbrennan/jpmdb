@@ -8,6 +8,7 @@
 	const latestYear = jpmdb.meta.latest_year;
 	const recent3Start = latestYear - 2;
 
+	let stageW = $state(1040);
 	let selectedScope = $state<Scope>(latestYear);
 	let colorLens = $state<ColorLens>('format');
 	let hoveredIdx = $state<number | null>(null);
@@ -16,12 +17,17 @@
 
 	const activeLegend = $derived(hoveredLegend ?? pinnedLegend);
 	const isMultiYear = $derived(selectedScope === 'all' || selectedScope === 'recent3');
+	const isCompact = $derived(stageW > 0 && stageW < 600);
 
-	const W = 1040;
-	const H = 385;
-	const PAD = { top: 28, right: 20, bottom: 44, left: 38 };
-	const innerW = W - PAD.left - PAD.right;
-	const innerH = H - PAD.top - PAD.bottom;
+	const W = $derived(isCompact ? 440 : 1040);
+	const H = $derived(isCompact ? 275 : 385);
+	const PAD = $derived(
+		isCompact
+			? { top: 26, right: 14, bottom: 40, left: 28 }
+			: { top: 28, right: 20, bottom: 44, left: 38 }
+	);
+	const innerW = $derived(W - PAD.left - PAD.right);
+	const innerH = $derived(H - PAD.top - PAD.bottom);
 
 	const visibleEntries = $derived.by(() => {
 		if (selectedScope === 'all') return jpmdb.entries;
@@ -109,7 +115,6 @@
 		];
 	});
 
-	// Lightweight Gaussian smoother for the 3-year view so cross-year transitions stay local & seamless
 	function smoothSeries(vals: number[], sigma: number): number[] {
 		const n = vals.length;
 		const radius = Math.ceil(sigma * 3);
@@ -184,7 +189,6 @@
 		return spans;
 	});
 
-	// Single-year high/low callouts directly on the chart
 	const yearAnnotations = $derived.by(() => {
 		if (isMultiYear || visibleEntries.length === 0) return [];
 		let peakIdx = 0;
@@ -216,11 +220,11 @@
 
 	let svgEl = $state<SVGSVGElement | null>(null);
 
-	function handlePointerMove(event: PointerEvent) {
-		if (!svgEl || visibleEntries.length === 0) return;
+	function pickClosestEntry(clientX: number, clientY: number): number | null {
+		if (!svgEl || visibleEntries.length === 0) return null;
 		const rect = svgEl.getBoundingClientRect();
-		const relX = ((event.clientX - rect.left) / rect.width) * W;
-		const relY = ((event.clientY - rect.top) / rect.height) * H;
+		const relX = ((clientX - rect.left) / rect.width) * W;
+		const relY = ((clientY - rect.top) / rect.height) * H;
 		const t = Math.max(0, Math.min(1, (relX - PAD.left) / innerW));
 		const approx = Math.round(t * (visibleEntries.length - 1));
 		const windowRadius = selectedScope === 'all' ? 14 : selectedScope === 'recent3' ? 9 : 6;
@@ -240,11 +244,22 @@
 				bestIdx = i;
 			}
 		}
-		hoveredIdx = bestIdx;
+		return bestIdx;
 	}
 
-	function handlePointerLeave() {
+	function handlePointerMove(event: PointerEvent) {
+		if (event.pointerType !== 'mouse') return;
+		hoveredIdx = pickClosestEntry(event.clientX, event.clientY);
+	}
+
+	function handlePointerLeave(event: PointerEvent) {
+		if (event.pointerType !== 'mouse') return;
 		hoveredIdx = null;
+	}
+
+	function handleSvgClick(event: MouseEvent) {
+		// Intentional tap on touch devices inspects the tapped watch without firing during scroll
+		hoveredIdx = pickClosestEntry(event.clientX, event.clientY);
 	}
 
 	function setScope(next: Scope) {
@@ -262,8 +277,30 @@
 		pinnedLegend = pinnedLegend === key ? null : key;
 	}
 
+	function onLegendEnter(e: PointerEvent, key: string) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredLegend = key;
+	}
+
+	function onLegendLeave(e: PointerEvent) {
+		if (e.pointerType !== 'mouse') return;
+		hoveredLegend = null;
+	}
+
 	const hoveredLocalIdx = $derived(hoveredIdx ?? -1);
-	const dotRadius = $derived(selectedScope === 'all' ? 2.15 : selectedScope === 'recent3' ? 2.8 : 3.7);
+	const dotRadius = $derived(
+		selectedScope === 'all'
+			? isCompact
+				? 1.7
+				: 2.15
+			: selectedScope === 'recent3'
+				? isCompact
+					? 2.2
+					: 2.8
+				: isCompact
+					? 3.1
+					: 3.7
+	);
 </script>
 
 <div class="timeline-wrap">
@@ -377,7 +414,9 @@
 	</div>
 
 	<!-- Primary SVG Timeline -->
-	<div class="chart-stage">
+	<div class="chart-stage" bind:clientWidth={stageW}>
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<svg
 			bind:this={svgEl}
 			viewBox="0 0 {W} {H}"
@@ -386,6 +425,7 @@
 			aria-label="Your ratings in watch order"
 			onpointermove={handlePointerMove}
 			onpointerleave={handlePointerLeave}
+			onclick={handleSvgClick}
 		>
 			<!-- Horizontal gridlines -->
 			{#each [0, 2, 4, 6, 8, 10] as tick}
@@ -398,7 +438,7 @@
 					stroke-width="1"
 					stroke-dasharray={tick === 0 ? undefined : '2 4'}
 				/>
-				<text x={PAD.left - 10} y={yScale(tick) + 3.5} text-anchor="end" class="axis-label">
+				<text x={PAD.left - 8} y={yScale(tick) + 3.5} text-anchor="end" class="axis-label">
 					{tick}
 				</text>
 			{/each}
@@ -425,6 +465,7 @@
 			<!-- Multi-year dividers + clickable year labels -->
 			{#if isMultiYear}
 				{#each yearSpans as span, i}
+					{const showLabel = $derived(!isCompact || selectedScope === 'recent3' || i % 2 === 0 || span.year === latestYear)}
 					{#if i > 0}
 						<line
 							x1={span.startX}
@@ -447,33 +488,46 @@
 					{/if}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<g class="year-axis-btn" onclick={() => setScope(span.year)}>
-						<text
-							x={span.midX}
-							y={H - PAD.bottom + 18}
-							text-anchor="middle"
-							class="axis-label"
-							fill={span.year === latestYear ? 'var(--vermilion)' : undefined}
-						>
-							{span.year}
-						</text>
-						<text
-							x={span.midX}
-							y={H - PAD.bottom + 31}
-							text-anchor="middle"
-							class="axis-label-faint"
-						>
-							{fmtRating(span.avg, 2)}
-						</text>
+					<g
+						class="year-axis-btn"
+						onclick={(e) => {
+							e.stopPropagation();
+							setScope(span.year);
+						}}
+					>
+						{#if showLabel}
+							<text
+								x={span.midX}
+								y={H - PAD.bottom + 18}
+								text-anchor="middle"
+								class="axis-label"
+								fill={span.year === latestYear ? 'var(--vermilion)' : undefined}
+							>
+								{isCompact && selectedScope === 'all' && span.year !== 2016 && span.year !== latestYear
+									? `'${String(span.year).slice(2)}`
+									: span.year}
+							</text>
+							{#if !isCompact || selectedScope === 'recent3'}
+								<text
+									x={span.midX}
+									y={H - PAD.bottom + 31}
+									text-anchor="middle"
+									class="axis-label-faint"
+								>
+									{fmtRating(span.avg, 2)}
+								</text>
+							{/if}
+						{/if}
 					</g>
 				{/each}
 			{:else}
-				{#each ['Early', 'Spring', 'Midyear', 'Autumn', 'Late'] as phase, idx}
-					{const px = $derived(PAD.left + (idx / 4) * innerW)}
+				{#each isCompact ? ['Early', 'Midyear', 'Late'] : ['Early', 'Spring', 'Midyear', 'Autumn', 'Late'] as phase, idx}
+					{const denom = $derived(isCompact ? 2 : 4)}
+					{const px = $derived(PAD.left + (idx / denom) * innerW)}
 					<text
 						x={px}
 						y={H - PAD.bottom + 20}
-						text-anchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'}
+						text-anchor={idx === 0 ? 'start' : idx === denom ? 'end' : 'middle'}
 						class="axis-label"
 					>
 						{phase}
@@ -504,12 +558,12 @@
 			</g>
 
 			<!-- Responsive local trendline -->
-			{#key `${selectedScope}-${visibleEntries.length}`}
+			{#key `${selectedScope}-${visibleEntries.length}-${isCompact}`}
 				<path
 					d={trendPath}
 					fill="none"
 					stroke="var(--paper)"
-					stroke-width="5"
+					stroke-width="4.5"
 					stroke-linecap="round"
 					stroke-linejoin="round"
 					opacity={activeLegend ? 0.25 : 0.75}
@@ -518,7 +572,7 @@
 					d={trendPath}
 					fill="none"
 					stroke="var(--vermilion)"
-					stroke-width="2.4"
+					stroke-width="2.3"
 					stroke-linecap="round"
 					stroke-linejoin="round"
 					class="draw-line"
@@ -531,18 +585,18 @@
 			{#each yearAnnotations as ann}
 				{const ax = $derived(xScale(ann.idx))}
 				{const ay = $derived(yScale(ann.entry.rating))}
-				{const alignEnd = $derived(ax > W * 0.72)}
+				{const alignEnd = $derived(ax > W * 0.52)}
 				<g pointer-events="none">
 					<circle
 						cx={ax}
 						cy={ay}
-						r="6"
+						r="5.5"
 						fill="none"
 						stroke="var(--ink)"
 						stroke-width="1.4"
 					/>
 					<text
-						x={alignEnd ? ax - 10 : ax + 10}
+						x={alignEnd ? ax - 9 : ax + 9}
 						y={ann.kind === 'high' ? ay + 4 : ay - 2}
 						text-anchor={alignEnd ? 'end' : 'start'}
 						class="callout-label"
@@ -568,7 +622,7 @@
 					<circle
 						cx={hx}
 						cy={hy}
-						r="6"
+						r="5.5"
 						fill={entryColor(activeEntry, colorLens)}
 						stroke="var(--paper)"
 						stroke-width="2"
@@ -590,8 +644,8 @@
 						activeLegend !== null && activeLegend !== item.key && 'is-dim'
 					]}
 					aria-pressed={pinnedLegend === item.key}
-					onpointerenter={() => (hoveredLegend = item.key)}
-					onpointerleave={() => (hoveredLegend = null)}
+					onpointerenter={(e) => onLegendEnter(e, item.key)}
+					onpointerleave={onLegendLeave}
 					onclick={() => togglePin(item.key)}
 				>
 					<span class="swatch" style:background={item.color}></span>
@@ -624,7 +678,6 @@
 		cursor: pointer;
 	}
 
-	.year-select:hover,
 	.year-select:focus {
 		color: var(--ink);
 		border-color: var(--rule-strong);
@@ -700,8 +753,10 @@
 		cursor: pointer;
 	}
 
-	.year-axis-btn:hover text {
-		fill: var(--vermilion);
+	@media (hover: hover) {
+		.year-axis-btn:hover text {
+			fill: var(--vermilion);
+		}
 	}
 
 	.legend-bar {

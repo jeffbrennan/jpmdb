@@ -64,7 +64,6 @@
 		title={lightMode ? 'Switch to dark mode' : 'Switch to light mode'}
 	>
 		{#if lightMode}
-			<!-- Moon icon -->
 			<svg
 				width="17"
 				height="17"
@@ -79,7 +78,6 @@
 				<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
 			</svg>
 		{:else}
-			<!-- Sun icon -->
 			<svg
 				width="17"
 				height="17"
@@ -136,17 +134,17 @@
 				{#each jpmdb.meta.top_latest as item, i}
 					<li>
 						<a
-							class="top5-card"
+							class={['top5-card', i === 0 && 'is-first']}
 							href={imdbUrl(item.tconst)}
 							target="_blank"
 							rel="noreferrer"
 						>
 							<span class="mono top5-rank">0{i + 1}</span>
-							<span class="serif top5-title">{item.title}</span>
-							<span class="mono top5-meta">
-								<span>{item.start_year ?? ''}</span>
-								<strong class="top5-score">{fmtRating(item.rating)}</strong>
-							</span>
+							<div class="top5-body">
+								<span class="serif top5-title">{item.title}</span>
+								<span class="mono top5-year">{item.start_year ?? ''}</span>
+							</div>
+							<strong class="serif top5-score">{fmtRating(item.rating)}</strong>
 						</a>
 					</li>
 				{/each}
@@ -208,7 +206,7 @@
 	<section id="list" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
 			<span class="chapter-num mono">06</span>
-			<h2 class="chapter-title">All {jpmdb.meta.total_watches.toLocaleString()} watches</h2>
+			<h2 class="chapter-title">Watch list</h2>
 		</div>
 
 		<WatchLedger />
@@ -262,8 +260,10 @@
 		text-decoration: none;
 	}
 
-	.masthead-nav a:hover {
-		color: var(--vermilion);
+	@media (hover: hover) {
+		.masthead-nav a:hover {
+			color: var(--vermilion);
+		}
 	}
 
 	.theme-icon-btn {
@@ -281,15 +281,17 @@
 			background-color 150ms ease;
 	}
 
-	.theme-icon-btn:hover {
-		color: var(--vermilion);
-		border-color: var(--vermilion);
-		background: var(--paper-deep);
+	@media (hover: hover) {
+		.theme-icon-btn:hover {
+			color: var(--vermilion);
+			border-color: var(--vermilion);
+			background: var(--paper-deep);
+		}
 	}
 
 	/* Wrapped Hero */
 	.hero {
-		padding-block: clamp(2.5rem, 5.5vw, 4.25rem) clamp(2.25rem, 4.5vw, 3.25rem);
+		padding-block: clamp(2.25rem, 5vw, 4.25rem) clamp(2rem, 4.5vw, 3.25rem);
 	}
 
 	.hero-top {
@@ -302,7 +304,7 @@
 
 	.hero-title {
 		font-weight: 400;
-		font-size: clamp(2.6rem, 6vw, 4.5rem);
+		font-size: clamp(2.5rem, 6vw, 4.5rem);
 		line-height: 1.02;
 		letter-spacing: -0.03em;
 		margin: 0;
@@ -363,34 +365,29 @@
 		gap: 0.85rem;
 	}
 
-	@media (max-width: 980px) {
-		.top5-grid {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-
-	@media (max-width: 520px) {
-		.top5-grid {
-			grid-template-columns: 1fr;
-		}
-	}
-
 	.top5-card {
 		height: 100%;
 		display: flex;
 		flex-direction: column;
 		gap: 0.45rem;
-		padding: 0.95rem 1rem;
-		background: var(--paper-deep);
+		padding: 1rem 1.05rem;
+		background: linear-gradient(180deg, rgba(240, 109, 79, 0.06) 0%, var(--paper-deep) 55%);
 		border: 1px solid var(--rule);
 		border-top: 2px solid var(--vermilion);
+		border-radius: 4px;
 		text-decoration: none;
 		transition: border-color 160ms ease, transform 160ms ease;
 	}
 
-	.top5-card:hover {
-		border-color: var(--vermilion);
-		transform: translateY(-2px);
+	.top5-card.is-first {
+		background: linear-gradient(180deg, rgba(240, 109, 79, 0.14) 0%, var(--paper-deep) 68%);
+	}
+
+	@media (hover: hover) {
+		.top5-card:hover {
+			border-color: var(--vermilion);
+			transform: translateY(-2px);
+		}
 	}
 
 	.top5-rank {
@@ -398,25 +395,78 @@
 		color: var(--ink-faint);
 	}
 
+	.top5-body {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		min-width: 0;
+	}
+
 	.top5-title {
-		font-size: 1.05rem;
+		font-size: 1.04rem;
 		line-height: 1.24;
 		color: var(--ink);
 	}
 
-	.top5-meta {
-		margin-top: auto;
-		padding-top: 0.45rem;
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		font-size: 0.74rem;
+	.top5-year {
+		font-size: 0.72rem;
 		color: var(--ink-muted);
 	}
 
 	.top5-score {
-		font-size: 0.92rem;
+		margin-top: auto;
+		padding-top: 0.55rem;
+		font-size: 1.35rem;
+		font-weight: 500;
+		line-height: 1;
 		color: var(--vermilion);
+		align-self: flex-end;
+	}
+
+	@media (max-width: 980px) {
+		.top5-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	@media (max-width: 580px) {
+		.top5-grid {
+			grid-template-columns: 1fr;
+			gap: 0.55rem;
+		}
+
+		.top5-card {
+			flex-direction: row;
+			align-items: center;
+			gap: 0.85rem;
+			padding: 0.8rem 0.95rem;
+			border-top: 1px solid var(--rule);
+			border-left: 2.5px solid var(--vermilion);
+			background: linear-gradient(90deg, rgba(240, 109, 79, 0.08) 0%, var(--paper-deep) 45%);
+		}
+
+		.top5-card.is-first {
+			background: linear-gradient(90deg, rgba(240, 109, 79, 0.16) 0%, var(--paper-deep) 55%);
+		}
+
+		.top5-rank {
+			font-size: 0.74rem;
+			color: var(--vermilion);
+			flex-shrink: 0;
+		}
+
+		.top5-body {
+			flex: 1;
+			gap: 0.1rem;
+		}
+
+		.top5-score {
+			margin-top: 0;
+			padding-top: 0;
+			align-self: center;
+			font-size: 1.25rem;
+			flex-shrink: 0;
+		}
 	}
 
 	@media (max-width: 860px) {
