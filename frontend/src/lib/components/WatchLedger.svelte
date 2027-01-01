@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		diffColor,
 		fmtRating,
@@ -23,6 +24,26 @@
 	let scrollerEl = $state<HTMLDivElement | null>(null);
 	let listW = $state(900);
 	let renderLimit = $state(CHUNK_SIZE);
+	let tableInView = $state(false);
+
+	function updateTableVisibility() {
+		if (!scrollerEl) return;
+		const rect = scrollerEl.getBoundingClientRect();
+		const vh = window.visualViewport?.height ?? window.innerHeight;
+		tableInView = rect.top >= -1 && rect.bottom <= vh + 1;
+	}
+
+	onMount(() => {
+		updateTableVisibility();
+		window.addEventListener('scroll', updateTableVisibility, { passive: true });
+		window.addEventListener('resize', updateTableVisibility);
+		window.visualViewport?.addEventListener('resize', updateTableVisibility);
+		return () => {
+			window.removeEventListener('scroll', updateTableVisibility);
+			window.removeEventListener('resize', updateTableVisibility);
+			window.visualViewport?.removeEventListener('resize', updateTableVisibility);
+		};
+	});
 
 	const isMobile = $derived(listW > 0 && listW < 680);
 
@@ -200,7 +221,11 @@
 	{/if}
 
 	<!-- Continuous scroll viewport with natural scroll chaining and multi-line title reflow -->
-	<div class="vlist-viewport" bind:this={scrollerEl} onscroll={onScroll}>
+	<div
+		class={['vlist-viewport', tableInView && 'is-scrollable']}
+		bind:this={scrollerEl}
+		onscroll={onScroll}
+	>
 		{#each visibleRows as row (row.id)}
 			{#if isMobile}
 				<a
@@ -400,12 +425,15 @@
 	}
 
 	.vlist-viewport {
-		min-height: min(620px, 70vh);
-		max-height: min(620px, 70vh);
-		overflow-y: auto;
+		height: min(620px, 70vh);
+		overflow-y: hidden;
 		overscroll-behavior: auto;
 		-webkit-overflow-scrolling: touch;
 		border-bottom: 1px solid var(--rule);
+	}
+
+	.vlist-viewport.is-scrollable {
+		overflow-y: auto;
 	}
 
 	.vtable-row {
