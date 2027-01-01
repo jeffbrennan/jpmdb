@@ -30,6 +30,11 @@ uv run python -m jpmdb.pipeline.create_db
 
 # 6. Export Pydantic-validated analytics bundle for the SvelteKit frontend
 uv run python -m jpmdb.pipeline.gold.analytics
+
+# 7. Export directors, creators, and cast for the title pop-ups, plus details
+#    for the wedding picks listed in jpmdb/pipeline/wedding_picks.json
+#    (downloads about 1.1 GB of IMDb data the first time)
+uv run python -m jpmdb.pipeline.gold.credits
 ```
 
 Verified IMDb title overrides live in `jpmdb/pipeline/overrides.json` so edge cases remain reproducible across re-runs.
