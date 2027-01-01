@@ -758,8 +758,6 @@
 		justify-content: space-between;
 		align-items: center;
 		gap: 0.65rem 1.5rem;
-		margin-top: 0.75rem;
-		padding-top: 0.75rem;
-		border-top: 1px solid var(--rule);
+		margin-top: 1rem;
 	}
 </style>

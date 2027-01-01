@@ -331,9 +331,7 @@
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 0.75rem 1.25rem;
-		margin: 0 0 1.1rem;
-		padding-bottom: 0.85rem;
-		border-bottom: 1px solid var(--rule);
+		margin: 0 0 1.4rem;
 	}
 
 	@media (max-width: 640px) {
@@ -398,9 +396,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.65rem 1.5rem;
-		margin-top: 0.75rem;
-		padding-top: 0.75rem;
-		border-top: 1px solid var(--rule);
+		margin-top: 1rem;
 	}
 
 	.throwback-strip {

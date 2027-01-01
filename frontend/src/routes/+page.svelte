@@ -232,7 +232,6 @@
 		justify-content: space-between;
 		gap: 1.5rem;
 		padding-block: 1.15rem;
-		border-bottom: 1px solid var(--rule);
 	}
 
 	.brand {

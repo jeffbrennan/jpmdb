@@ -402,9 +402,7 @@
 		justify-content: space-between;
 		align-items: baseline;
 		gap: 0.5rem 1rem;
-		padding-bottom: 0.65rem;
-		margin-bottom: 0.9rem;
-		border-bottom: 1px solid var(--rule);
+		margin-bottom: 1.1rem;
 	}
 
 	.ext-kicker {

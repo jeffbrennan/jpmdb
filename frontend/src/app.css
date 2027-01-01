@@ -131,8 +131,8 @@ svg {
 
 /* Chapter choreography */
 .chapter {
-	padding-block: clamp(3.25rem, 7vw, 5.5rem);
-	border-top: 1px solid var(--rule);
+	padding-block: clamp(3.75rem, 8vw, 6.5rem);
+	border-top: 1px solid var(--rule-strong);
 	opacity: 0;
 	transform: translateY(18px);
 	transition:
@@ -165,9 +165,7 @@ svg {
 	align-items: center;
 	justify-content: space-between;
 	gap: 0.85rem 1.75rem;
-	padding-bottom: 0.75rem;
-	margin-bottom: 1.15rem;
-	border-bottom: 1px solid var(--rule);
+	margin-bottom: 1.35rem;
 }
 
 .tab-group {

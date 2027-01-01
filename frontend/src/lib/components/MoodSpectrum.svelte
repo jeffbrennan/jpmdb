@@ -580,9 +580,7 @@
 	}
 
 	.sub-head {
-		padding-bottom: 0.65rem;
-		margin-bottom: 0.65rem;
-		border-bottom: 1px solid var(--rule);
+		margin-bottom: 0.85rem;
 	}
 
 	.sub-kicker {
