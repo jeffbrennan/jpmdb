@@ -490,22 +490,22 @@
 	.extreme-top {
 		display: flex;
 		justify-content: space-between;
-		align-items: baseline;
+		align-items: flex-start;
 		gap: 0.75rem;
 	}
 
 	.extreme-title-wrap {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.45rem;
+		gap: 0.15rem 0.45rem;
 		min-width: 0;
 	}
 
 	.extreme-title {
 		font-size: 0.98rem;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		line-height: 1.3;
+		overflow-wrap: break-word;
 	}
 
 	.extreme-year {
@@ -525,6 +525,7 @@
 		gap: 0.32rem;
 		font-size: 0.75rem;
 		flex-shrink: 0;
+		padding-top: 0.12rem;
 	}
 
 	.num-you {

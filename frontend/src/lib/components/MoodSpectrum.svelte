@@ -490,7 +490,7 @@
 	.fav-row {
 		display: flex;
 		justify-content: space-between;
-		align-items: baseline;
+		align-items: flex-start;
 		gap: 0.75rem;
 		padding-bottom: 0.5rem;
 		border-bottom: 1px solid var(--rule);
@@ -503,10 +503,9 @@
 
 	.fav-title {
 		font-size: 1rem;
+		line-height: 1.3;
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: break-word;
 	}
 
 	.fav-meta {
@@ -516,6 +515,7 @@
 		font-size: 0.74rem;
 		color: var(--ink-muted);
 		flex-shrink: 0;
+		padding-top: 0.12rem;
 	}
 
 	.fav-meta strong {

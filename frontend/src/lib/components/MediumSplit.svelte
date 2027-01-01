@@ -108,6 +108,12 @@
 			yearly[yearly.length - 1]
 	);
 
+	const tvDiff = $derived(
+		activeYear.tv_mean !== null && activeYear.film_mean !== null
+			? activeYear.tv_mean - activeYear.film_mean
+			: null
+	);
+
 	function togglePin(key: MediumKey) {
 		pinnedMedium = pinnedMedium === key ? null : key;
 	}
@@ -133,25 +139,48 @@
 	}
 </script>
 
-<div class="medium-readout mono">
-	<span class="yr-tag">{activeYear.year}</span>
-	<span>
-		Movies <strong>{activeYear.film_count}</strong>
-		({Math.round((activeYear.film_count / activeYear.count) * 100)}%) · avg
-		<strong>{fmtRating(activeYear.film_mean, 2)}</strong>
-	</span>
-	<span class="sep">/</span>
-	<span>
-		TV <strong>{activeYear.tv_count}</strong>
-		({Math.round((activeYear.tv_count / activeYear.count) * 100)}%) · avg
-		<strong>{fmtRating(activeYear.tv_mean, 2)}</strong>
-	</span>
-	{#if activeYear.tv_mean !== null && activeYear.film_mean !== null}
-		<span class="gap-tag">
-			TV +{fmtRating(activeYear.tv_mean - activeYear.film_mean, 2)}
-		</span>
-	{/if}
-</div>
+<!-- Fixed-height structured readout: clean hierarchy, zero layout shift -->
+<dl class="stat-strip mono">
+	<div class="stat-cell">
+		<dt>{activeYear.year}</dt>
+		<dd
+			class="stat-accent"
+			style:color={tvDiff !== null && tvDiff < 0 ? 'var(--vermilion)' : 'var(--cobalt)'}
+		>
+			{#if tvDiff !== null}
+				{tvDiff >= 0
+					? `TV +${tvDiff.toFixed(2)}`
+					: `Movies +${Math.abs(tvDiff).toFixed(2)}`}
+			{:else}
+				–
+			{/if}
+		</dd>
+	</div>
+	<div class="stat-cell">
+		<dt>
+			<span class="swatch" style:background="var(--vermilion)"></span>
+			Movies
+		</dt>
+		<dd>
+			<strong>{fmtRating(activeYear.film_mean, 2)}</strong>
+			<span class="stat-sub">
+				{Math.round((activeYear.film_count / activeYear.count) * 100)}%
+			</span>
+		</dd>
+	</div>
+	<div class="stat-cell">
+		<dt>
+			<span class="swatch" style:background="var(--cobalt)"></span>
+			TV
+		</dt>
+		<dd>
+			<strong>{fmtRating(activeYear.tv_mean, 2)}</strong>
+			<span class="stat-sub">
+				{Math.round((activeYear.tv_count / activeYear.count) * 100)}%
+			</span>
+		</dd>
+	</div>
+</dl>
 
 <div class="split-grid">
 	<!-- Left: Share of Watches -->
@@ -403,35 +432,59 @@
 </div>
 
 <style>
-	.medium-readout {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0.4rem 0.9rem;
-		font-size: 0.78rem;
-		color: var(--ink-muted);
-		padding-bottom: 0.75rem;
-		margin-bottom: 1.25rem;
+	.stat-strip {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.75rem 1.25rem;
+		margin: 0 0 1.25rem;
+		padding-bottom: 0.85rem;
 		border-bottom: 1px solid var(--rule);
 	}
 
-	.medium-readout strong {
+	@media (max-width: 640px) {
+		.stat-strip {
+			gap: 0.5rem 0.65rem;
+		}
+	}
+
+	.stat-cell {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		min-width: 0;
+	}
+
+	.stat-cell dt {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.68rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-muted);
+		white-space: nowrap;
+	}
+
+	.stat-cell dd {
+		margin: 0;
+		display: flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		font-size: 0.88rem;
 		color: var(--ink);
+		white-space: nowrap;
+	}
+
+	.stat-cell dd strong {
 		font-weight: 500;
 	}
 
-	.yr-tag {
-		color: var(--vermilion);
-		font-weight: 600;
+	.stat-sub {
+		font-size: 0.74rem;
+		color: var(--ink-muted);
 	}
 
-	.sep {
-		color: var(--ink-faint);
-	}
-
-	.gap-tag {
-		margin-left: auto;
-		color: var(--cobalt);
+	.stat-accent {
 		font-weight: 500;
 	}
 
@@ -445,9 +498,6 @@
 		.split-grid {
 			grid-template-columns: 1fr;
 			gap: 2rem;
-		}
-		.gap-tag {
-			margin-left: 0;
 		}
 	}
 

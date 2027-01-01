@@ -15,7 +15,6 @@
 	const activeSeries = $derived(hoveredSeries ?? pinnedSeries);
 	const isCompact = $derived(stageW > 0 && stageW < 600);
 
-	// Taller, crisp viewBox on phones so lines & labels stay large and legible
 	const W = $derived(isCompact ? 420 : 980);
 	const H = $derived(isCompact ? 265 : 295);
 	const PAD = $derived(
@@ -57,6 +56,12 @@
 			yearly[yearly.length - 1]
 	);
 
+	const activeDiff = $derived(
+		activeYear.nostalgia_mean !== null && activeYear.new_mean !== null
+			? activeYear.nostalgia_mean - activeYear.new_mean
+			: null
+	);
+
 	function togglePin(key: SeriesKey) {
 		pinnedSeries = pinnedSeries === key ? null : key;
 	}
@@ -82,28 +87,44 @@
 	}
 </script>
 
-<!-- Live Year Readout -->
-<div class="nost-readout mono">
-	<span class="yr-tag">{activeYear.year}</span>
-	<span>
-		New <strong>{fmtRating(activeYear.new_mean, 2)}</strong>
-		({Math.round(activeYear.new_share * 100)}%)
-	</span>
-	<span class="sep">/</span>
-	<span>
-		Throwbacks <strong>{fmtRating(activeYear.nostalgia_mean, 2)}</strong>
-		({Math.round(activeYear.nostalgia_share * 100)}%)
-	</span>
-	{#if activeYear.nostalgia_mean !== null && activeYear.new_mean !== null}
-		{const diff = $derived(activeYear.nostalgia_mean - activeYear.new_mean)}
-		<span
-			class="flip-tag"
-			style:color={diff >= 0 ? 'var(--ochre)' : 'var(--vermilion)'}
+<!-- Fixed-height 3-column readout: never wraps or shifts layout when switching years -->
+<dl class="stat-strip mono">
+	<div class="stat-cell">
+		<dt>{activeYear.year}</dt>
+		<dd
+			class="stat-accent"
+			style:color={activeDiff !== null && activeDiff >= 0 ? 'var(--ochre)' : 'var(--vermilion)'}
 		>
-			{diff >= 0 ? `Throwbacks +${diff.toFixed(2)}` : `New +${Math.abs(diff).toFixed(2)}`}
-		</span>
-	{/if}
-</div>
+			{#if activeDiff !== null}
+				{activeDiff >= 0
+					? `Old +${activeDiff.toFixed(2)}`
+					: `New +${Math.abs(activeDiff).toFixed(2)}`}
+			{:else}
+				–
+			{/if}
+		</dd>
+	</div>
+	<div class="stat-cell">
+		<dt>
+			<span class="swatch" style:background="var(--vermilion)"></span>
+			New
+		</dt>
+		<dd>
+			<strong>{fmtRating(activeYear.new_mean, 2)}</strong>
+			<span class="stat-sub">{Math.round(activeYear.new_share * 100)}%</span>
+		</dd>
+	</div>
+	<div class="stat-cell">
+		<dt>
+			<span class="swatch" style:background="var(--ochre)"></span>
+			Throwbacks
+		</dt>
+		<dd>
+			<strong>{fmtRating(activeYear.nostalgia_mean, 2)}</strong>
+			<span class="stat-sub">{Math.round(activeYear.nostalgia_share * 100)}%</span>
+		</dd>
+	</div>
+</dl>
 
 <!-- Single High-Signal Trajectory Chart -->
 <div class="trajectory-wrap" bind:clientWidth={stageW}>
@@ -306,41 +327,60 @@
 {/if}
 
 <style>
-	.nost-readout {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0.4rem 0.9rem;
-		font-size: 0.78rem;
-		color: var(--ink-muted);
-		padding-bottom: 0.75rem;
-		margin-bottom: 1.1rem;
+	.stat-strip {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.75rem 1.25rem;
+		margin: 0 0 1.1rem;
+		padding-bottom: 0.85rem;
 		border-bottom: 1px solid var(--rule);
 	}
 
-	.nost-readout strong {
+	@media (max-width: 640px) {
+		.stat-strip {
+			gap: 0.5rem 0.65rem;
+		}
+	}
+
+	.stat-cell {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		min-width: 0;
+	}
+
+	.stat-cell dt {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.68rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--ink-muted);
+		white-space: nowrap;
+	}
+
+	.stat-cell dd {
+		margin: 0;
+		display: flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		font-size: 0.88rem;
 		color: var(--ink);
+		white-space: nowrap;
+	}
+
+	.stat-cell dd strong {
 		font-weight: 500;
 	}
 
-	.yr-tag {
-		color: var(--vermilion);
-		font-weight: 600;
+	.stat-sub {
+		font-size: 0.74rem;
+		color: var(--ink-muted);
 	}
 
-	.sep {
-		color: var(--ink-faint);
-	}
-
-	.flip-tag {
-		margin-left: auto;
-		font-weight: 600;
-	}
-
-	@media (max-width: 720px) {
-		.flip-tag {
-			margin-left: 0;
-		}
+	.stat-accent {
+		font-weight: 500;
 	}
 
 	.trajectory-wrap {

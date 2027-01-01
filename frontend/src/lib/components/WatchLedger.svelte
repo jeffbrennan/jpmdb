@@ -11,6 +11,8 @@
 
 	type SortField = 'idx' | 'rating' | 'imdb' | 'imdb_diff' | 'start_year';
 
+	const CHUNK_SIZE = 100;
+
 	let query = $state('');
 	let yearFilter = $state<number | 'all'>(jpmdb.meta.latest_year);
 	let formatFilter = $state<string>('all');
@@ -18,15 +20,11 @@
 	let sortField = $state<SortField>('idx');
 	let sortDir = $state<'desc' | 'asc'>('desc');
 
-	// Virtual scroll state
 	let scrollerEl = $state<HTMLDivElement | null>(null);
 	let listW = $state(900);
-	let scrollTop = $state(0);
-	let viewportH = $state(560);
+	let renderLimit = $state(CHUNK_SIZE);
 
 	const isMobile = $derived(listW > 0 && listW < 680);
-	const ROW_H = $derived(isMobile ? 64 : 46);
-	const OVERSCAN = 8;
 
 	const filtered = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -55,16 +53,10 @@
 		});
 	});
 
-	const totalHeight = $derived(filtered.length * ROW_H);
-	const startIdx = $derived(Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN));
-	const endIdx = $derived(
-		Math.min(filtered.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN)
-	);
-	const visibleRows = $derived(filtered.slice(startIdx, endIdx));
-	const offsetTop = $derived(startIdx * ROW_H);
+	const visibleRows = $derived(filtered.slice(0, renderLimit));
 
-	function resetScroll() {
-		scrollTop = 0;
+	function resetList() {
+		renderLimit = CHUNK_SIZE;
 		if (scrollerEl) scrollerEl.scrollTop = 0;
 	}
 
@@ -75,12 +67,17 @@
 			sortField = field;
 			sortDir = 'desc';
 		}
-		resetScroll();
+		resetList();
 	}
 
 	function onScroll(e: Event) {
-		const target = e.currentTarget as HTMLDivElement;
-		scrollTop = target.scrollTop;
+		const el = e.currentTarget as HTMLDivElement;
+		if (
+			renderLimit < filtered.length &&
+			el.scrollTop + el.clientHeight >= el.scrollHeight - 480
+		) {
+			renderLimit = Math.min(filtered.length, renderLimit + CHUNK_SIZE);
+		}
 	}
 </script>
 
@@ -91,7 +88,7 @@
 			class="ledger-search mono"
 			placeholder="Search title, genre, or year…"
 			bind:value={query}
-			oninput={resetScroll}
+			oninput={resetList}
 		/>
 
 		<div class="ledger-selects">
@@ -102,7 +99,7 @@
 				onchange={(e) => {
 					const v = e.currentTarget.value;
 					yearFilter = v === 'all' ? 'all' : Number(v);
-					resetScroll();
+					resetList();
 				}}
 			>
 				<option value="all">All years</option>
@@ -115,7 +112,7 @@
 				aria-label="Filter by type"
 				class="ledger-select mono"
 				bind:value={formatFilter}
-				onchange={resetScroll}
+				onchange={resetList}
 			>
 				<option value="all">All types</option>
 				<option value="Film">Movies</option>
@@ -128,7 +125,7 @@
 				aria-label="Filter by release era"
 				class="ledger-select mono"
 				bind:value={eraFilter}
-				onchange={resetScroll}
+				onchange={resetList}
 			>
 				<option value="all">All eras</option>
 				<option value="New Release">New (≤1 yr)</option>
@@ -202,112 +199,102 @@
 		</div>
 	{/if}
 
-	<!-- Virtualized scroll viewport -->
-	<div
-		class="vlist-viewport"
-		bind:this={scrollerEl}
-		bind:clientHeight={viewportH}
-		onscroll={onScroll}
-	>
-		<div class="vlist-spacer" style:height="{totalHeight}px">
-			<div class="vlist-window" style:transform="translateY({offsetTop}px)">
-				{#each visibleRows as row (row.id)}
-					{#if isMobile}
+	<!-- Continuous scroll viewport with natural multi-line title reflow -->
+	<div class="vlist-viewport" bind:this={scrollerEl} onscroll={onScroll}>
+		{#each visibleRows as row (row.id)}
+			{#if isMobile}
+				<a
+					class="m-row"
+					href={imdbUrl(row.tconst)}
+					target="_blank"
+					rel="noreferrer"
+				>
+					<div class="m-main">
+						<span class="serif m-title">{row.title}</span>
+						<span class="mono m-sub">
+							<span class="swatch" style:background={formatColor(row.format)}></span>
+							<span>{row.format === 'Film' ? 'Movie' : row.format}</span>
+							{#if row.start_year}
+								<span>· {row.start_year}</span>
+							{/if}
+							{#if row.genres.length > 0}
+								<span>· {row.genres[0]}</span>
+							{/if}
+						</span>
+					</div>
+					<div class="m-scores mono">
+						<strong
+							class="m-rating"
+							style:color={row.rating >= 8
+								? 'var(--vermilion)'
+								: row.rating <= 4.5
+									? 'var(--cobalt)'
+									: 'var(--ink)'}
+						>
+							{fmtRating(row.rating)}
+						</strong>
+						{#if row.imdb !== null}
+							<span class="m-imdb">
+								IMDb {fmtRating(row.imdb)}
+								<span style:color={diffColor(row.imdb_diff)}>
+									{fmtSigned(row.imdb_diff)}
+								</span>
+							</span>
+						{/if}
+					</div>
+				</a>
+			{:else}
+				<div class="vtable-row">
+					<div class="vc-id mono muted">{row.id}</div>
+					<div class="vc-title">
 						<a
-							class="m-row"
-							style:height="{ROW_H}px"
+							class="serif row-title"
 							href={imdbUrl(row.tconst)}
 							target="_blank"
 							rel="noreferrer"
 						>
-							<div class="m-main">
-								<span class="serif m-title">{row.title}</span>
-								<span class="mono m-sub">
-									<span class="swatch" style:background={formatColor(row.format)}></span>
-									<span>{row.format === 'Film' ? 'Movie' : row.format}</span>
-									{#if row.start_year}
-										<span>· {row.start_year}</span>
-									{/if}
-									{#if row.genres.length > 0}
-										<span>· {row.genres[0]}</span>
-									{/if}
-								</span>
-							</div>
-							<div class="m-scores mono">
-								<strong
-									class="m-rating"
-									style:color={row.rating >= 8
+							{row.title}
+						</a>
+						{#if row.genres.length > 0}
+							<span class="mono row-genres">{row.genres.slice(0, 2).join(' · ')}</span>
+						{/if}
+					</div>
+					<div class="vc-type mono">
+						<span class="swatch" style:background={formatColor(row.format)}></span>
+						{row.format === 'Film' ? 'Movie' : row.format}
+					</div>
+					<div class="vc-num mono muted">{row.start_year ?? '–'}</div>
+					<div class="vc-bar mono">
+						<div class="inline-score">
+							<div class="inline-track">
+								<div
+									class="inline-fill"
+									style:width="{row.rating * 10}%"
+									style:background={row.rating >= 8
 										? 'var(--vermilion)'
 										: row.rating <= 4.5
 											? 'var(--cobalt)'
 											: 'var(--ink)'}
-								>
-									{fmtRating(row.rating)}
-								</strong>
-								{#if row.imdb !== null}
-									<span class="m-imdb">
-										IMDb {fmtRating(row.imdb)}
-										<span style:color={diffColor(row.imdb_diff)}>
-											{fmtSigned(row.imdb_diff)}
-										</span>
-									</span>
-								{/if}
+								></div>
 							</div>
-						</a>
-					{:else}
-						<div class="vtable-row" style:height="{ROW_H}px">
-							<div class="vc-id mono muted">{row.id}</div>
-							<div class="vc-title">
-								<a
-									class="serif row-title"
-									href={imdbUrl(row.tconst)}
-									target="_blank"
-									rel="noreferrer"
-								>
-									{row.title}
-								</a>
-								{#if row.genres.length > 0}
-									<span class="mono row-genres">{row.genres.slice(0, 2).join(' · ')}</span>
-								{/if}
-							</div>
-							<div class="vc-type mono">
-								<span class="swatch" style:background={formatColor(row.format)}></span>
-								{row.format === 'Film' ? 'Movie' : row.format}
-							</div>
-							<div class="vc-num mono muted">{row.start_year ?? '–'}</div>
-							<div class="vc-bar mono">
-								<div class="inline-score">
-									<div class="inline-track">
-										<div
-											class="inline-fill"
-											style:width="{row.rating * 10}%"
-											style:background={row.rating >= 8
-												? 'var(--vermilion)'
-												: row.rating <= 4.5
-													? 'var(--cobalt)'
-													: 'var(--ink)'}
-										></div>
-									</div>
-									<strong class="score-val">{fmtRating(row.rating)}</strong>
-								</div>
-							</div>
-							<div
-								class="vc-num mono muted"
-								title={row.imdb_is_season && row.season
-									? `Season ${row.season} IMDb average`
-									: 'IMDb rating'}
-							>
-								{fmtRating(row.imdb)}
-							</div>
-							<div class="vc-num mono" style:color={diffColor(row.imdb_diff)}>
-								{fmtSigned(row.imdb_diff)}
-							</div>
-							<div class="vc-votes mono muted">{fmtVotes(row.votes)}</div>
+							<strong class="score-val">{fmtRating(row.rating)}</strong>
 						</div>
-					{/if}
-				{/each}
-			</div>
-		</div>
+					</div>
+					<div
+						class="vc-num mono muted"
+						title={row.imdb_is_season && row.season
+							? `Season ${row.season} IMDb average`
+							: 'IMDb rating'}
+					>
+						{fmtRating(row.imdb)}
+					</div>
+					<div class="vc-num mono" style:color={diffColor(row.imdb_diff)}>
+						{fmtSigned(row.imdb_diff)}
+					</div>
+					<div class="vc-votes mono muted">{fmtVotes(row.votes)}</div>
+				</div>
+			{/if}
+		{/each}
 	</div>
 </div>
 
@@ -387,7 +374,7 @@
 		border-bottom-color: var(--vermilion);
 	}
 
-	/* Desktop virtual grid */
+	/* Desktop grid */
 	.vtable-head,
 	.vtable-row {
 		display: grid;
@@ -420,21 +407,11 @@
 		border-bottom: 1px solid var(--rule);
 	}
 
-	.vlist-spacer {
-		position: relative;
-		width: 100%;
-	}
-
-	.vlist-window {
-		position: absolute;
-		top: 0;
-		left: 0;
-		right: 0;
-		will-change: transform;
-	}
-
 	.vtable-row {
+		padding-block: 0.62rem;
 		border-bottom: 1px solid var(--rule);
+		content-visibility: auto;
+		contain-intrinsic-size: auto 46px;
 	}
 
 	@media (hover: hover) {
@@ -449,23 +426,21 @@
 
 	.vc-title {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.6rem;
+		gap: 0.15rem 0.6rem;
 		min-width: 0;
 	}
 
 	.row-title {
 		font-size: 0.98rem;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		line-height: 1.28;
 	}
 
 	.row-genres {
 		font-size: 0.69rem;
 		color: var(--ink-faint);
 		white-space: nowrap;
-		flex-shrink: 0;
 	}
 
 	.vc-type {
@@ -517,51 +492,49 @@
 		color: var(--ink-muted);
 	}
 
-	/* Mobile rows: zero horizontal scroll, high scannability */
+	/* Mobile rows: natural title reflow, zero horizontal scroll */
 	.m-row {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		justify-content: space-between;
 		gap: 0.85rem;
-		padding: 0.55rem 0.15rem;
+		padding: 0.7rem 0.15rem;
 		border-bottom: 1px solid var(--rule);
 		text-decoration: none;
+		content-visibility: auto;
+		contain-intrinsic-size: auto 66px;
 	}
 
 	.m-main {
 		display: flex;
 		flex-direction: column;
-		gap: 0.18rem;
+		gap: 0.24rem;
 		min-width: 0;
 		flex: 1;
 	}
 
 	.m-title {
 		font-size: 1rem;
-		line-height: 1.22;
+		line-height: 1.26;
 		color: var(--ink);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.m-sub {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.32rem;
+		gap: 0.2rem 0.32rem;
 		font-size: 0.69rem;
 		color: var(--ink-muted);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
 	}
 
 	.m-scores {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-end;
-		gap: 0.1rem;
+		gap: 0.12rem;
 		flex-shrink: 0;
+		padding-top: 0.05rem;
 	}
 
 	.m-rating {
@@ -575,5 +548,6 @@
 		color: var(--ink-muted);
 		display: flex;
 		gap: 0.3rem;
+		white-space: nowrap;
 	}
 </style>
