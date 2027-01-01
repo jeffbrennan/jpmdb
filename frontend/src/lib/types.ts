@@ -28,6 +28,20 @@ export interface WatchEntry {
 	rolling_p75: number;
 }
 
+/** A movie he has not logged, such as a wedding pick. */
+export type UnwatchedTitle = Pick<
+	WatchEntry,
+	'tconst' | 'title' | 'format' | 'start_year' | 'runtime_minutes' | 'genres' | 'imdb' | 'votes'
+>;
+
+export type Title = WatchEntry | UnwatchedTitle;
+
+export interface TitleCredits {
+	directors: string[];
+	creators: string[];
+	cast: { name: string; role: string | null }[];
+}
+
 export interface HighlightRef {
 	id: string;
 	title: string;

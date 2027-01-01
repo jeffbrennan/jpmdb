@@ -1,7 +1,14 @@
 import rawBundle from './jpmdb.json';
-import type { JpmdbBundle } from '$lib/types';
+import rawPicks from './picks.json';
+import type { JpmdbBundle, TitleCredits, UnwatchedTitle } from '$lib/types';
 
 export const jpmdb = rawBundle as JpmdbBundle;
+export const weddingPicks = rawPicks as UnwatchedTitle[];
+
+/** Directors and cast by IMDb id. Kept out of the main bundle and loaded after the page. */
+export async function loadCredits(): Promise<Record<string, TitleCredits>> {
+	return (await import('./credits.json')).default as Record<string, TitleCredits>;
+}
 
 export function imdbUrl(tconst: string): string {
 	return `https://www.imdb.com/title/${tconst}/`;
