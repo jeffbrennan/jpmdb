@@ -146,17 +146,7 @@ svg {
 }
 
 .chapter-head {
-	display: flex;
-	align-items: baseline;
-	gap: 0.85rem;
 	margin-bottom: clamp(1.35rem, 2.8vw, 2rem);
-}
-
-.chapter-num {
-	font-size: 0.78rem;
-	letter-spacing: 0.08em;
-	color: var(--vermilion);
-	flex-shrink: 0;
 }
 
 .chapter-title {

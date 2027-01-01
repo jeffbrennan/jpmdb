@@ -155,7 +155,6 @@
 	<!-- 01 Timeline -->
 	<section id="timeline" class="chapter is-visible">
 		<div class="chapter-head">
-			<span class="chapter-num mono">01</span>
 			<h2 class="chapter-title">Every watch in order</h2>
 		</div>
 
@@ -165,7 +164,6 @@
 	<!-- 02 Movies vs TV -->
 	<section id="medium" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<span class="chapter-num mono">02</span>
 			<h2 class="chapter-title">Movies vs. TV</h2>
 		</div>
 
@@ -175,7 +173,6 @@
 	<!-- 03 New vs Old -->
 	<section id="throwbacks" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<span class="chapter-num mono">03</span>
 			<h2 class="chapter-title">New vs. old</h2>
 		</div>
 
@@ -185,7 +182,6 @@
 	<!-- 04 You vs IMDb -->
 	<section id="imdb" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<span class="chapter-num mono">04</span>
 			<h2 class="chapter-title">You vs. IMDb</h2>
 		</div>
 
@@ -195,7 +191,6 @@
 	<!-- 05 Genres -->
 	<section id="genres" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<span class="chapter-num mono">05</span>
 			<h2 class="chapter-title">Your genres</h2>
 		</div>
 
@@ -205,7 +200,6 @@
 	<!-- 06 Full List -->
 	<section id="list" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<span class="chapter-num mono">06</span>
 			<h2 class="chapter-title">Watch list</h2>
 		</div>
 
