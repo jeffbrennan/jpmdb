@@ -470,18 +470,14 @@
 							/>
 						{/each}
 
-						{#each [
-							{ label: 'Early 2026', p: 0, anchor: 'start' },
-							{ label: 'Mid', p: 0.5, anchor: 'middle' },
-							{ label: 'Late 2026', p: 1, anchor: 'end' }
-						] as tick}
+						{#each ['Ja', 'Fe', 'Ma', 'Ap', 'Ma', 'Ju', 'Ju', 'Au', 'Se', 'Oc', 'No', 'De'] as month, i}
 							<text
-								x={x2026(tick.p)}
+								x={x2026((i + 0.5) / 12)}
 								y={SH - 5}
-								text-anchor={tick.anchor}
+								text-anchor="middle"
 								class="axis-label-faint"
 							>
-								{tick.label}
+								{month}
 							</text>
 						{/each}
 					</svg>
