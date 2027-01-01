@@ -215,11 +215,6 @@
 	</section>
 </main>
 
-<footer class="colophon container mono">
-	<span>jpmdb</span>
-	<span>{jpmdb.meta.total_watches.toLocaleString()} watches</span>
-</footer>
-
 <style>
 	.progress-rail {
 		position: fixed;
@@ -422,17 +417,6 @@
 	.top5-score {
 		font-size: 0.92rem;
 		color: var(--vermilion);
-	}
-
-	.colophon {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		gap: 0.5rem 2rem;
-		padding-block: 2rem 3rem;
-		border-top: 1px solid var(--rule-strong);
-		font-size: 0.72rem;
-		color: var(--ink-muted);
 	}
 
 	@media (max-width: 860px) {
