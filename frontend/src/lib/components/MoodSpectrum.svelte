@@ -9,7 +9,7 @@
 		jpmdb.genres.find((g) => g.genre === activeGenreName) ?? jpmdb.genres[0]
 	);
 
-	// Left: clean ranked horizontal lollipop bars (zero STEM jargon)
+	// Left: ranked horizontal lollipop bars
 	const GW = 540;
 	const ROW_H = 31;
 	const GPAD = { top: 20, right: 56, bottom: 26, left: 108 };
@@ -31,7 +31,7 @@
 		return 'var(--cobalt)';
 	}
 
-	// Right spotlight: clean 11-year sparkline
+	// Right spotlight: 11-year sparkline
 	const SW = 440;
 	const SH = 104;
 	const SPAD = { top: 14, right: 16, bottom: 22, left: 30 };
@@ -56,8 +56,7 @@
 	<!-- Left: Ranked Favorite Genres -->
 	<div class="rank-col">
 		<div class="sub-head">
-			<span class="mono sub-kicker">Average score by genre</span>
-			<span class="mono sub-note">Hover or click any genre</span>
+			<span class="mono sub-kicker">Average score</span>
 		</div>
 
 		<svg
@@ -129,7 +128,6 @@
 						{g.genre}
 					</text>
 
-					<!-- Clean bar from left baseline to genre average -->
 					<line
 						x1={GPAD.left}
 						x2={gx(g.mean)}
@@ -150,7 +148,6 @@
 						opacity={hoveredGenre && !isSel ? 0.3 : 1}
 					/>
 
-					<!-- Score + count on the right -->
 					<text
 						x={GW - 4}
 						y={y + 3.5}
@@ -165,16 +162,13 @@
 		</svg>
 	</div>
 
-	<!-- Right: Personal Genre Spotlight -->
+	<!-- Right: Genre Spotlight -->
 	{#if activeGenre}
 		<div class="spotlight-col">
 			<div class="spotlight-head">
-				<div>
-					<span class="mono sp-kicker">Genre spotlight</span>
-					<h3 class="serif sp-name" style:color={genreTone(activeGenre.mean)}>
-						{activeGenre.genre}
-					</h3>
-				</div>
+				<h3 class="serif sp-name" style:color={genreTone(activeGenre.mean)}>
+					{activeGenre.genre}
+				</h3>
 				<div class="sp-stats mono">
 					<span class="sp-big">{fmtRating(activeGenre.mean, 2)}</span>
 					<span class="sp-sub">{activeGenre.count} watched</span>
@@ -182,7 +176,7 @@
 			</div>
 
 			<div class="sp-trend">
-				<span class="mono sp-label">Over the years</span>
+				<span class="mono sp-label">By year</span>
 				<svg
 					viewBox="0 0 {SW} {SH}"
 					class="spark-svg"
@@ -215,13 +209,9 @@
 
 					{#each activeGenre.yearly as pt}
 						{const idx = $derived(years.indexOf(pt.year))}
-						{const x = $derived(
-							SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right)
-						)}
+						{const x = $derived(SPAD.left + (idx / Math.max(1, years.length - 1)) * (SW - SPAD.left - SPAD.right))}
 						{const clamped = $derived(Math.max(4.5, Math.min(9.5, pt.mean)))}
-						{const y = $derived(
-							SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom)
-						)}
+						{const y = $derived(SPAD.top + ((9.5 - clamped) / 5) * (SH - SPAD.top - SPAD.bottom))}
 						<circle cx={x} cy={y} r="3" fill={genreTone(activeGenre.mean)} />
 						{#if idx % 2 === 0 || pt.year === 2026}
 							<text x={x} y={SH - 4} text-anchor="middle" class="axis-label-faint">
@@ -234,7 +224,7 @@
 
 			{#if activeGenre.top_titles.length > 0}
 				<div class="sp-favorites">
-					<span class="mono sp-label">Your top {activeGenre.genre.toLowerCase()} picks</span>
+					<span class="mono sp-label">Top picks</span>
 					<ol class="fav-list">
 						{#each activeGenre.top_titles as item}
 							<li class="fav-row">
@@ -275,23 +265,13 @@
 	}
 
 	@media (max-width: 900px) {
-		.rank-col,
-	.spotlight-col {
-		min-width: 0;
-	}
-
-	.genre-grid {
+		.genre-grid {
 			grid-template-columns: 1fr;
 			gap: 2rem;
 		}
 	}
 
 	.sub-head {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.4rem 1rem;
 		padding-bottom: 0.65rem;
 		margin-bottom: 0.65rem;
 		border-bottom: 1px solid var(--rule);
@@ -302,11 +282,6 @@
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		color: var(--ink);
-	}
-
-	.sub-note {
-		font-size: 0.72rem;
-		color: var(--ink-muted);
 	}
 
 	.rank-svg {
@@ -340,15 +315,6 @@
 		gap: 1rem;
 		padding-bottom: 1rem;
 		border-bottom: 1px solid var(--rule);
-	}
-
-	.sp-kicker {
-		display: block;
-		font-size: 0.68rem;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--ink-faint);
-		margin-bottom: 0.2rem;
 	}
 
 	.sp-name {

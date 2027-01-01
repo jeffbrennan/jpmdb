@@ -138,7 +138,6 @@
 	<figure class="panel">
 		<figcaption class="panel-cap">
 			<span class="mono panel-kicker">What you watched</span>
-			<span class="mono panel-note">TV fell from 31% (2018) to 7% (2026)</span>
 		</figcaption>
 
 		<svg
@@ -217,7 +216,6 @@
 	<figure class="panel">
 		<figcaption class="panel-cap">
 			<span class="mono panel-kicker">How you rated them</span>
-			<span class="mono panel-note">TV beat movies all 11 years</span>
 		</figcaption>
 
 		<svg
@@ -374,7 +372,6 @@
 			</button>
 		{/each}
 	</div>
-	<span class="mono legend-hint">Hover legend to highlight</span>
 </div>
 
 <style>
@@ -431,11 +428,6 @@
 	}
 
 	.panel-cap {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.35rem 1rem;
 		margin-bottom: 0.55rem;
 	}
 
@@ -444,11 +436,6 @@
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		color: var(--ink);
-	}
-
-	.panel-note {
-		font-size: 0.72rem;
-		color: var(--ink-muted);
 	}
 
 	.panel-svg {
@@ -460,7 +447,6 @@
 	.legend-bar {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: center;
 		gap: 0.65rem 1.5rem;
 		margin-top: 0.85rem;

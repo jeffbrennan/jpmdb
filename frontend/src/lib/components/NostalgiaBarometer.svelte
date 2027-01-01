@@ -60,13 +60,13 @@
 <div class="nost-readout mono">
 	<span class="yr-tag">{activeYear.year}</span>
 	<span>
-		New releases <strong>{fmtRating(activeYear.new_mean, 2)}</strong>
-		({Math.round(activeYear.new_share * 100)}% of watches)
+		New <strong>{fmtRating(activeYear.new_mean, 2)}</strong>
+		({Math.round(activeYear.new_share * 100)}%)
 	</span>
 	<span class="sep">/</span>
 	<span>
 		Throwbacks <strong>{fmtRating(activeYear.nostalgia_mean, 2)}</strong>
-		({Math.round(activeYear.nostalgia_share * 100)}% of watches)
+		({Math.round(activeYear.nostalgia_share * 100)}%)
 	</span>
 	{#if activeYear.nostalgia_mean !== null && activeYear.new_mean !== null}
 		{const diff = $derived(activeYear.nostalgia_mean - activeYear.new_mean)}
@@ -189,7 +189,7 @@
 			fill="var(--ochre)"
 			opacity={activeSeries === 'new' ? 0.2 : 1}
 		>
-			Throwbacks {fmtRating(latest.nostalgia_mean, 2)} (record 17% share)
+			Throwbacks {fmtRating(latest.nostalgia_mean, 2)}
 		</text>
 		<text
 			x={xYear(years.length - 1) - 10}
@@ -199,7 +199,7 @@
 			fill="var(--vermilion)"
 			opacity={activeSeries === 'nostalgia' ? 0.2 : 1}
 		>
-			New releases {fmtRating(latest.new_mean, 2)}
+			New {fmtRating(latest.new_mean, 2)}
 		</text>
 	</svg>
 
@@ -219,7 +219,7 @@
 				onclick={() => togglePin('new')}
 			>
 				<span class="swatch-line" style:background="var(--vermilion)"></span>
-				<span>New releases (same or prior year)</span>
+				<span>New (≤1 yr)</span>
 			</button>
 			<button
 				type="button"
@@ -234,17 +234,16 @@
 				onclick={() => togglePin('nostalgia')}
 			>
 				<span class="swatch-line" style:background="var(--ochre)"></span>
-				<span>Throwbacks (16+ years old)</span>
+				<span>Throwbacks (16+ yrs)</span>
 			</button>
 		</div>
-		<span class="mono legend-hint">Hover legend to highlight</span>
 	</div>
 </div>
 
 <!-- Wrapped Highlight Strip: Favorite 2026 Throwbacks -->
 {#if jpmdb.meta.top_nostalgia_latest.length > 0}
 	<div class="throwback-strip">
-		<span class="mono strip-kicker">Your top 2026 throwbacks</span>
+		<span class="mono strip-kicker">Top 2026 throwbacks</span>
 		<div class="throwback-grid">
 			{#each jpmdb.meta.top_nostalgia_latest as item}
 				<a
@@ -313,7 +312,6 @@
 	.legend-bar {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: center;
 		gap: 0.65rem 1.5rem;
 		margin-top: 0.75rem;

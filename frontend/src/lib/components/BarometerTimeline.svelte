@@ -3,27 +3,41 @@
 	import type { WatchEntry } from '$lib/types';
 
 	type ColorLens = 'format' | 'age' | 'diff';
-	type YearScope = 'all' | number;
+	type Scope = 'recent3' | 'all' | number;
 
-	let selectedYear = $state<YearScope>('all');
+	const latestYear = jpmdb.meta.latest_year;
+	const recent3Start = latestYear - 2;
+
+	let selectedScope = $state<Scope>(latestYear);
 	let colorLens = $state<ColorLens>('format');
 	let hoveredIdx = $state<number | null>(null);
 	let hoveredLegend = $state<string | null>(null);
 	let pinnedLegend = $state<string | null>(null);
 
 	const activeLegend = $derived(hoveredLegend ?? pinnedLegend);
+	const isMultiYear = $derived(selectedScope === 'all' || selectedScope === 'recent3');
 
 	const W = 1040;
-	const H = 390;
+	const H = 385;
 	const PAD = { top: 28, right: 20, bottom: 44, left: 38 };
 	const innerW = W - PAD.left - PAD.right;
 	const innerH = H - PAD.top - PAD.bottom;
 
-	const visibleEntries = $derived(
-		selectedYear === 'all'
-			? jpmdb.entries
-			: jpmdb.entries.filter((e) => e.watched_year === selectedYear)
-	);
+	const visibleEntries = $derived.by(() => {
+		if (selectedScope === 'all') return jpmdb.entries;
+		if (selectedScope === 'recent3') {
+			return jpmdb.entries.filter((e) => e.watched_year >= recent3Start);
+		}
+		return jpmdb.entries.filter((e) => e.watched_year === selectedScope);
+	});
+
+	const visibleYears = $derived.by(() => {
+		if (selectedScope === 'all') return jpmdb.yearly;
+		if (selectedScope === 'recent3') {
+			return jpmdb.yearly.filter((y) => y.year >= recent3Start);
+		}
+		return jpmdb.yearly.filter((y) => y.year === selectedScope);
+	});
 
 	const xScale = $derived.by(() => {
 		const n = Math.max(1, visibleEntries.length - 1);
@@ -82,41 +96,71 @@
 		}
 		if (colorLens === 'age') {
 			return [
-				{ key: 'New Release', label: 'New releases (≤1 yr)', color: 'var(--vermilion)' },
+				{ key: 'New Release', label: 'New (≤1 yr)', color: 'var(--vermilion)' },
 				{ key: 'Recent', label: 'Recent (2–5 yrs)', color: 'var(--cobalt)' },
 				{ key: 'Catalog', label: 'Older (6–15 yrs)', color: 'var(--sage)' },
 				{ key: 'Nostalgia', label: 'Throwbacks (16+ yrs)', color: 'var(--ochre)' }
 			];
 		}
 		return [
-			{ key: 'Warmer', label: 'You liked more (+1.0+)', color: 'var(--vermilion)' },
+			{ key: 'Warmer', label: 'Liked more (+1.0+)', color: 'var(--vermilion)' },
 			{ key: 'Same', label: 'About the same', color: 'var(--ink-muted)' },
-			{ key: 'Harsher', label: 'You liked less (−1.0−)', color: 'var(--cobalt)' }
+			{ key: 'Harsher', label: 'Liked less (−1.0−)', color: 'var(--cobalt)' }
 		];
 	});
 
-	// Responsive trendline path (uses tighter local Gaussian curve per year or 11-year wave)
+	// Lightweight Gaussian smoother for the 3-year view so cross-year transitions stay local & seamless
+	function smoothSeries(vals: number[], sigma: number): number[] {
+		const n = vals.length;
+		const radius = Math.ceil(sigma * 3);
+		const weights: number[] = [];
+		for (let k = -radius; k <= radius; k++) {
+			weights.push(Math.exp(-0.5 * (k / sigma) * (k / sigma)));
+		}
+		const out = new Array<number>(n);
+		for (let i = 0; i < n; i++) {
+			let num = 0;
+			let den = 0;
+			const lo = Math.max(0, i - radius);
+			const hi = Math.min(n - 1, i + radius);
+			for (let j = lo; j <= hi; j++) {
+				const w = weights[j - i + radius];
+				num += vals[j] * w;
+				den += w;
+			}
+			out[i] = num / den;
+		}
+		return out;
+	}
+
+	const trendValues = $derived.by(() => {
+		if (visibleEntries.length === 0) return [];
+		if (selectedScope === 'all') return visibleEntries.map((e) => e.trend_micro);
+		if (selectedScope === 'recent3') {
+			return smoothSeries(
+				visibleEntries.map((e) => e.rating),
+				5.5
+			);
+		}
+		return visibleEntries.map((e) => e.trend_year);
+	});
+
 	const trendPath = $derived.by(() => {
 		if (visibleEntries.length === 0) return '';
-		const step = visibleEntries.length > 500 ? 2 : 1;
+		const step = visibleEntries.length > 700 ? 2 : 1;
 		const pts: string[] = [];
 		for (let i = 0; i < visibleEntries.length; i += step) {
-			const e = visibleEntries[i];
-			const val = selectedYear === 'all' ? e.trend_micro : e.trend_year;
-			pts.push(`${i === 0 ? 'M' : 'L'}${xScale(i).toFixed(1)},${yScale(val).toFixed(1)}`);
+			pts.push(`${i === 0 ? 'M' : 'L'}${xScale(i).toFixed(1)},${yScale(trendValues[i]).toFixed(1)}`);
 		}
 		const lastIdx = visibleEntries.length - 1;
 		if (lastIdx % step !== 0) {
-			const last = visibleEntries[lastIdx];
-			const val = selectedYear === 'all' ? last.trend_micro : last.trend_year;
-			pts.push(`L${xScale(lastIdx).toFixed(1)},${yScale(val).toFixed(1)}`);
+			pts.push(`L${xScale(lastIdx).toFixed(1)},${yScale(trendValues[lastIdx]).toFixed(1)}`);
 		}
 		return pts.join(' ');
 	});
 
-	// Year boundaries & spans for the 11-year view
 	const yearSpans = $derived.by(() => {
-		if (selectedYear !== 'all') return [];
+		if (!isMultiYear) return [];
 		const spans: {
 			year: number;
 			startX: number;
@@ -125,7 +169,7 @@
 			avg: number;
 		}[] = [];
 		let cursor = 0;
-		for (const y of jpmdb.yearly) {
+		for (const y of visibleYears) {
 			const startX = xScale(cursor);
 			const endX = xScale(cursor + y.count - 1);
 			spans.push({
@@ -140,9 +184,9 @@
 		return spans;
 	});
 
-	// Single-year high/low callouts
+	// Single-year high/low callouts directly on the chart
 	const yearAnnotations = $derived.by(() => {
-		if (selectedYear === 'all' || visibleEntries.length === 0) return [];
+		if (isMultiYear || visibleEntries.length === 0) return [];
 		let peakIdx = 0;
 		let lowIdx = 0;
 		for (let i = 1; i < visibleEntries.length; i++) {
@@ -155,11 +199,18 @@
 		];
 	});
 
-	const activeSummary = $derived(
-		selectedYear === 'all'
-			? null
-			: (jpmdb.yearly.find((y) => y.year === selectedYear) ?? null)
-	);
+	const scopeSummary = $derived.by(() => {
+		if (visibleEntries.length === 0) return { label: '', count: 0, avg: 0 };
+		const sum = visibleEntries.reduce((acc, e) => acc + e.rating, 0);
+		const avg = sum / visibleEntries.length;
+		const label =
+			selectedScope === 'all'
+				? '2016–2026'
+				: selectedScope === 'recent3'
+					? `${recent3Start}–${latestYear}`
+					: String(selectedScope);
+		return { label, count: visibleEntries.length, avg };
+	});
 
 	const activeEntry = $derived(hoveredIdx !== null ? visibleEntries[hoveredIdx] ?? null : null);
 
@@ -172,7 +223,7 @@
 		const relY = ((event.clientY - rect.top) / rect.height) * H;
 		const t = Math.max(0, Math.min(1, (relX - PAD.left) / innerW));
 		const approx = Math.round(t * (visibleEntries.length - 1));
-		const windowRadius = selectedYear === 'all' ? 14 : 6;
+		const windowRadius = selectedScope === 'all' ? 14 : selectedScope === 'recent3' ? 9 : 6;
 		const lo = Math.max(0, approx - windowRadius);
 		const hi = Math.min(visibleEntries.length - 1, approx + windowRadius);
 
@@ -196,6 +247,11 @@
 		hoveredIdx = null;
 	}
 
+	function setScope(next: Scope) {
+		selectedScope = next;
+		hoveredIdx = null;
+	}
+
 	function setLens(next: ColorLens) {
 		colorLens = next;
 		hoveredLegend = null;
@@ -207,36 +263,49 @@
 	}
 
 	const hoveredLocalIdx = $derived(hoveredIdx ?? -1);
-	const dotRadius = $derived(selectedYear === 'all' ? 2.15 : 3.7);
+	const dotRadius = $derived(selectedScope === 'all' ? 2.15 : selectedScope === 'recent3' ? 2.8 : 3.7);
 </script>
 
 <div class="timeline-wrap">
 	<!-- Controls -->
 	<div class="control-strip">
-		<div class="tab-group" role="group" aria-label="Year">
-			<span class="tab-label">Year</span>
+		<div class="tab-group" role="group" aria-label="Timeframe">
 			<button
 				class="tab-btn"
-				aria-pressed={selectedYear === 'all'}
-				onclick={() => {
-					selectedYear = 'all';
-					hoveredIdx = null;
+				aria-pressed={selectedScope === latestYear}
+				onclick={() => setScope(latestYear)}
+			>
+				{latestYear}
+			</button>
+			<button
+				class="tab-btn"
+				aria-pressed={selectedScope === 'recent3'}
+				onclick={() => setScope('recent3')}
+			>
+				{recent3Start}–{String(latestYear).slice(2)}
+			</button>
+			<button
+				class="tab-btn"
+				aria-pressed={selectedScope === 'all'}
+				onclick={() => setScope('all')}
+			>
+				All years
+			</button>
+
+			<select
+				aria-label="Pick a specific year"
+				class="year-select mono"
+				value={typeof selectedScope === 'number' ? String(selectedScope) : ''}
+				onchange={(e) => {
+					const v = e.currentTarget.value;
+					if (v) setScope(Number(v));
 				}}
 			>
-				All 11 yrs
-			</button>
-			{#each jpmdb.meta.years as yr}
-				<button
-					class={['tab-btn', yr === jpmdb.meta.latest_year && 'year-latest']}
-					aria-pressed={selectedYear === yr}
-					onclick={() => {
-						selectedYear = yr;
-						hoveredIdx = null;
-					}}
-				>
-					{yr}
-				</button>
-			{/each}
+				<option value="" disabled>Year…</option>
+				{#each [...jpmdb.meta.years].reverse() as yr}
+					<option value={String(yr)}>{yr}</option>
+				{/each}
+			</select>
 		</div>
 
 		<div class="tab-group" role="group" aria-label="Color by">
@@ -297,28 +366,13 @@
 					</span>
 				{/if}
 			</div>
-		{:else if activeSummary}
-			<div class="readout-main">
-				<span class="mono readout-idx">{activeSummary.year}</span>
-				<span class="serif readout-title">
-					{activeSummary.count} watches · {fmtRating(activeSummary.mean, 2)} avg
-				</span>
-				<span class="mono readout-meta">
-					Best: {activeSummary.peak.title} ({fmtRating(activeSummary.peak.rating)}) · Lowest: {activeSummary.trough.title} ({fmtRating(activeSummary.trough.rating)})
-				</span>
-			</div>
-			<span class="mono readout-hint">Hover chart to inspect</span>
 		{:else}
 			<div class="readout-main">
-				<span class="mono readout-idx">2016–2026</span>
-				<span class="serif readout-title">
-					{jpmdb.meta.total_watches.toLocaleString()} watches in order · {fmtRating(jpmdb.meta.overall_mean, 2)} avg
-				</span>
+				<span class="mono readout-idx">{scopeSummary.label}</span>
 				<span class="mono readout-meta">
-					High: 2017 ({fmtRating(7.69, 2)}) · Low: 2026 ({fmtRating(6.75, 2)})
+					{scopeSummary.count.toLocaleString()} watches · avg {fmtRating(scopeSummary.avg, 2)}
 				</span>
 			</div>
-			<span class="mono readout-hint">Click any year to zoom in</span>
 		{/if}
 	</div>
 
@@ -329,7 +383,7 @@
 			viewBox="0 0 {W} {H}"
 			class="timeline-svg"
 			role="img"
-			aria-label="Your ratings in watch order from 2016 to 2026"
+			aria-label="Your ratings in watch order"
 			onpointermove={handlePointerMove}
 			onpointerleave={handlePointerLeave}
 		>
@@ -365,11 +419,11 @@
 				text-anchor="end"
 				class="axis-label-faint"
 			>
-				11-yr avg {fmtRating(jpmdb.meta.overall_mean, 2)}
+				avg {fmtRating(jpmdb.meta.overall_mean, 2)}
 			</text>
 
-			<!-- Year divider hairlines + interactive year labels -->
-			{#if selectedYear === 'all'}
+			<!-- Multi-year dividers + clickable year labels -->
+			{#if isMultiYear}
 				{#each yearSpans as span, i}
 					{#if i > 0}
 						<line
@@ -381,31 +435,25 @@
 							stroke-width="1"
 						/>
 					{/if}
-					{#if span.year === jpmdb.meta.latest_year}
+					{#if span.year === latestYear}
 						<rect
 							x={span.startX}
 							y={PAD.top}
 							width={Math.max(0, W - PAD.right - span.startX)}
 							height={innerH}
 							fill="var(--vermilion-soft)"
-							opacity="0.22"
+							opacity="0.2"
 						/>
 					{/if}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<g
-						class="year-axis-btn"
-						onclick={() => {
-							selectedYear = span.year;
-							hoveredIdx = null;
-						}}
-					>
+					<g class="year-axis-btn" onclick={() => setScope(span.year)}>
 						<text
 							x={span.midX}
 							y={H - PAD.bottom + 18}
 							text-anchor="middle"
 							class="axis-label"
-							fill={span.year === jpmdb.meta.latest_year ? 'var(--vermilion)' : undefined}
+							fill={span.year === latestYear ? 'var(--vermilion)' : undefined}
 						>
 							{span.year}
 						</text>
@@ -428,7 +476,7 @@
 						text-anchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'}
 						class="axis-label"
 					>
-						{phase} {selectedYear}
+						{phase}
 					</text>
 				{/each}
 			{/if}
@@ -446,15 +494,17 @@
 							? matches
 								? 0.95
 								: 0.08
-							: selectedYear === 'all'
+							: selectedScope === 'all'
 								? 0.45
-								: 0.78}
+								: selectedScope === 'recent3'
+									? 0.62
+									: 0.78}
 					/>
 				{/each}
 			</g>
 
 			<!-- Responsive local trendline -->
-			{#key `${selectedYear}-${visibleEntries.length}`}
+			{#key `${selectedScope}-${visibleEntries.length}`}
 				<path
 					d={trendPath}
 					fill="none"
@@ -477,63 +527,30 @@
 				/>
 			{/key}
 
-			<!-- Clean focal callouts -->
-			{#if selectedYear === 'all' && yearSpans.length > 0}
-				{const y2017 = $derived(yearSpans.find((s) => s.year === 2017))}
-				{const y2026 = $derived(yearSpans.find((s) => s.year === 2026))}
-				{#if y2017}
-					<g pointer-events="none">
-						<line
-							x1={y2017.midX}
-							x2={y2017.midX}
-							y1={PAD.top + 14}
-							y2={yScale(y2017.avg) - 10}
-							stroke="var(--rule-strong)"
-							stroke-width="1"
-						/>
-						<text x={y2017.midX} y={PAD.top + 9} text-anchor="middle" class="callout-meta">
-							Best year · 7.69
-						</text>
-					</g>
-				{/if}
-				{#if y2026}
-					<g pointer-events="none">
-						<text
-							x={W - PAD.right - 2}
-							y={PAD.top + 9}
-							text-anchor="end"
-							class="callout-meta"
-							fill="var(--vermilion)"
-						>
-							2026 · 6.75 low
-						</text>
-					</g>
-				{/if}
-			{:else}
-				{#each yearAnnotations as ann}
-					{const ax = $derived(xScale(ann.idx))}
-					{const ay = $derived(yScale(ann.entry.rating))}
-					{const alignEnd = $derived(ax > W * 0.72)}
-					<g pointer-events="none">
-						<circle
-							cx={ax}
-							cy={ay}
-							r="6"
-							fill="none"
-							stroke="var(--ink)"
-							stroke-width="1.4"
-						/>
-						<text
-							x={alignEnd ? ax - 10 : ax + 10}
-							y={ann.kind === 'high' ? ay + 4 : ay - 2}
-							text-anchor={alignEnd ? 'end' : 'start'}
-							class="callout-label"
-						>
-							{ann.entry.title} ({fmtRating(ann.entry.rating)})
-						</text>
-					</g>
-				{/each}
-			{/if}
+			<!-- Single-year peak & trough dot callouts -->
+			{#each yearAnnotations as ann}
+				{const ax = $derived(xScale(ann.idx))}
+				{const ay = $derived(yScale(ann.entry.rating))}
+				{const alignEnd = $derived(ax > W * 0.72)}
+				<g pointer-events="none">
+					<circle
+						cx={ax}
+						cy={ay}
+						r="6"
+						fill="none"
+						stroke="var(--ink)"
+						stroke-width="1.4"
+					/>
+					<text
+						x={alignEnd ? ax - 10 : ax + 10}
+						y={ann.kind === 'high' ? ay + 4 : ay - 2}
+						text-anchor={alignEnd ? 'end' : 'start'}
+						class="callout-label"
+					>
+						{ann.entry.title} ({fmtRating(ann.entry.rating)})
+					</text>
+				</g>
+			{/each}
 
 			<!-- Scrubbing hairline reticle -->
 			{#if activeEntry && hoveredLocalIdx >= 0}
@@ -588,7 +605,6 @@
 				<span class="swatch-line" style:background="var(--vermilion)"></span>
 				<span>Trend</span>
 			</span>
-			<span class="legend-hint">Hover legend to highlight</span>
 		</div>
 	</div>
 </div>
@@ -598,8 +614,20 @@
 		width: 100%;
 	}
 
-	.year-latest {
-		color: var(--vermilion);
+	.year-select {
+		font-size: 0.74rem;
+		color: var(--ink-muted);
+		background: var(--paper-deep);
+		border: 1px solid var(--rule);
+		border-radius: 3px;
+		padding: 0.22rem 0.45rem;
+		cursor: pointer;
+	}
+
+	.year-select:hover,
+	.year-select:focus {
+		color: var(--ink);
+		border-color: var(--rule-strong);
 	}
 
 	.readout {
@@ -608,8 +636,8 @@
 		align-items: baseline;
 		justify-content: space-between;
 		gap: 0.4rem 1.25rem;
-		min-height: 2.15rem;
-		padding-bottom: 0.65rem;
+		min-height: 2rem;
+		padding-bottom: 0.55rem;
 	}
 
 	.readout-main {
@@ -625,7 +653,7 @@
 	}
 
 	.readout-title {
-		font-size: 1.08rem;
+		font-size: 1.06rem;
 		font-weight: 500;
 		color: var(--ink);
 	}
@@ -633,13 +661,6 @@
 	.readout-meta {
 		font-size: 0.75rem;
 		color: var(--ink-muted);
-	}
-
-	.readout-hint {
-		font-size: 0.68rem;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--ink-faint);
 	}
 
 	.readout-scores {

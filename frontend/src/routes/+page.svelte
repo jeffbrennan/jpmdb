@@ -45,44 +45,93 @@
 </div>
 
 <header class="masthead container">
-	<div class="masthead-left">
-		<a href="#top" class="brand serif">jpmdb</a>
-		<span class="mono masthead-span">2016 — {jpmdb.meta.latest_year}</span>
-	</div>
+	<a href="#top" class="brand serif">jpmdb</a>
 
-	<nav class="masthead-nav mono" aria-label="Chapters">
-		<a href="#timeline">01 Timeline</a>
-		<a href="#medium">02 Movies vs TV</a>
-		<a href="#throwbacks">03 Throwbacks</a>
-		<a href="#imdb">04 vs IMDb</a>
-		<a href="#genres">05 Genres</a>
-		<a href="#list">06 Full List</a>
+	<nav class="masthead-nav mono" aria-label="Sections">
+		<a href="#timeline">Timeline</a>
+		<a href="#medium">Movies vs TV</a>
+		<a href="#throwbacks">New vs Old</a>
+		<a href="#imdb">vs IMDb</a>
+		<a href="#genres">Genres</a>
+		<a href="#list">List</a>
 	</nav>
 
 	<button
-		class="theme-btn mono"
+		type="button"
+		class="theme-icon-btn"
 		onclick={toggleTheme}
 		aria-label={lightMode ? 'Switch to dark mode' : 'Switch to light mode'}
+		title={lightMode ? 'Switch to dark mode' : 'Switch to light mode'}
 	>
-		{lightMode ? 'Dark' : 'Light'}
+		{#if lightMode}
+			<!-- Moon icon -->
+			<svg
+				width="17"
+				height="17"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.75"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+			</svg>
+		{:else}
+			<!-- Sun icon -->
+			<svg
+				width="17"
+				height="17"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="1.75"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<circle cx="12" cy="12" r="4" />
+				<path d="M12 2v2" />
+				<path d="M12 20v2" />
+				<path d="m4.93 4.93 1.41 1.41" />
+				<path d="m17.66 17.66 1.41 1.41" />
+				<path d="M2 12h2" />
+				<path d="M20 12h2" />
+				<path d="m6.34 17.66-1.41 1.41" />
+				<path d="m19.07 4.93-1.41 1.41" />
+			</svg>
+		{/if}
 	</button>
 </header>
 
 <main id="top" class="container">
 	<!-- Wrapped Opener -->
 	<section class="hero">
-		<p class="chapter-kicker">Your 2026 Recap · {jpmdb.meta.total_watches.toLocaleString()} Watches Since 2016</p>
-		<h1 class="hero-title serif">
-			Your year in <em>film &amp; TV.</em>
-		</h1>
-		<p class="hero-lead">
-			You logged <strong>{y2026.count}</strong> watches in 2026 and averaged
-			<strong>{fmtRating(y2026.mean, 2)}</strong> — your toughest grading year yet.
-		</p>
+		<div class="hero-top">
+			<h1 class="hero-title serif">
+				Your 2026 in <em>film &amp; TV.</em>
+			</h1>
+
+			<dl class="hero-stats">
+				<div class="hero-stat">
+					<dt class="mono">2026 watches</dt>
+					<dd class="serif">{y2026.count}</dd>
+				</div>
+				<div class="hero-stat">
+					<dt class="mono">2026 avg</dt>
+					<dd class="serif">{fmtRating(y2026.mean, 2)}</dd>
+				</div>
+				<div class="hero-stat">
+					<dt class="mono">Since 2016</dt>
+					<dd class="serif">{jpmdb.meta.total_watches.toLocaleString()}</dd>
+				</div>
+			</dl>
+		</div>
 
 		<!-- Top 5 of 2026 Strip -->
 		<div class="top5-wrap">
-			<span class="mono top5-kicker">Your top 5 of 2026</span>
+			<span class="mono top5-kicker">Top 5 of 2026</span>
 			<ol class="top5-grid">
 				{#each jpmdb.meta.top_latest as item, i}
 					<li>
@@ -105,84 +154,61 @@
 		</div>
 	</section>
 
-	<!-- 01 · Timeline -->
+	<!-- 01 Timeline -->
 	<section id="timeline" class="chapter is-visible">
 		<div class="chapter-head">
-			<p class="chapter-kicker">01 · Your Timeline</p>
-			<h2 class="chapter-title">
-				Eleven years of ratings, <em>in the order you watched them.</em>
-			</h2>
-			<p class="chapter-sub">
-				From your warmest year in 2017 (<strong>7.69</strong>) down to 2026’s
-				<strong>{fmtRating(y2026.mean, 2)}</strong>. Click any year to zoom in on hot streaks and slumps.
-			</p>
+			<span class="chapter-num mono">01</span>
+			<h2 class="chapter-title">Every watch in order</h2>
 		</div>
 
 		<BarometerTimeline />
 	</section>
 
-	<!-- 02 · Movies vs TV -->
+	<!-- 02 Movies vs TV -->
 	<section id="medium" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<p class="chapter-kicker">02 · Movies vs. TV</p>
-			<h2 class="chapter-title">
-				You barely watched TV in 2026 — yet <em>you still liked it more than movies.</em>
-			</h2>
-			<p class="chapter-sub">
-				TV dropped to just <strong>{Math.round((y2026.tv_count / y2026.count) * 100)}%</strong> of
-				your list, but beat movies every single year on record.
-			</p>
+			<span class="chapter-num mono">02</span>
+			<h2 class="chapter-title">Movies vs. TV</h2>
 		</div>
 
 		<MediumSplit />
 	</section>
 
-	<!-- 03 · New Releases vs Throwbacks -->
+	<!-- 03 New vs Old -->
 	<section id="throwbacks" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<p class="chapter-kicker">03 · New vs. Old</p>
-			<h2 class="chapter-title">
-				In 2026, <em>older movies beat new releases.</em>
-			</h2>
-			<p class="chapter-sub">
-				You watched more throwbacks (16+ years old) than ever before — and rated them
-				<strong>{fmtRating(y2026.nostalgia_mean, 2)}</strong> compared to
-				<strong>{fmtRating(y2026.new_mean, 2)}</strong> for new releases.
-			</p>
+			<span class="chapter-num mono">03</span>
+			<h2 class="chapter-title">New vs. old</h2>
 		</div>
 
 		<NostalgiaBarometer />
 	</section>
 
-	<!-- 04 · You vs IMDb -->
+	<!-- 04 You vs IMDb -->
 	<section id="imdb" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<p class="chapter-kicker">04 · You vs. IMDb</p>
-			<h2 class="chapter-title">
-				Right next to the crowd on average, <em>miles apart on the extremes.</em>
-			</h2>
+			<span class="chapter-num mono">04</span>
+			<h2 class="chapter-title">You vs. IMDb</h2>
 		</div>
 
 		<CrowdDivergence />
 	</section>
 
-	<!-- 05 · Favorite Genres -->
+	<!-- 05 Genres -->
 	<section id="genres" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<p class="chapter-kicker">05 · Favorite Genres</p>
-			<h2 class="chapter-title">
-				You almost always love a documentary. <em>Horror? You still keep coming back.</em>
-			</h2>
+			<span class="chapter-num mono">05</span>
+			<h2 class="chapter-title">Your genres</h2>
 		</div>
 
 		<MoodSpectrum />
 	</section>
 
-	<!-- 06 · Full List -->
+	<!-- 06 Full List -->
 	<section id="list" class="chapter" {@attach reveal}>
 		<div class="chapter-head">
-			<p class="chapter-kicker">06 · Everything You Watched</p>
-			<h2 class="chapter-title">All {jpmdb.meta.total_watches.toLocaleString()} watches.</h2>
+			<span class="chapter-num mono">06</span>
+			<h2 class="chapter-title">All {jpmdb.meta.total_watches.toLocaleString()} watches</h2>
 		</div>
 
 		<WatchLedger />
@@ -190,8 +216,8 @@
 </main>
 
 <footer class="colophon container mono">
-	<span>jpmdb · 2016–{jpmdb.meta.latest_year}</span>
-	<span>{jpmdb.meta.total_watches.toLocaleString()} watches · updated for 2027</span>
+	<span>jpmdb</span>
+	<span>{jpmdb.meta.total_watches.toLocaleString()} watches</span>
 </footer>
 
 <style>
@@ -218,14 +244,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 1.5rem;
-		padding-block: 1.25rem;
+		padding-block: 1.15rem;
 		border-bottom: 1px solid var(--rule);
-	}
-
-	.masthead-left {
-		display: flex;
-		align-items: baseline;
-		gap: 0.85rem;
 	}
 
 	.brand {
@@ -235,16 +255,10 @@
 		text-decoration: none;
 	}
 
-	.masthead-span {
-		font-size: 0.72rem;
-		color: var(--ink-muted);
-		letter-spacing: 0.06em;
-	}
-
 	.masthead-nav {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.35rem 1.25rem;
+		gap: 0.35rem 1.35rem;
 		font-size: 0.72rem;
 		color: var(--ink-muted);
 	}
@@ -257,29 +271,43 @@
 		color: var(--vermilion);
 	}
 
-	.theme-btn {
-		font-size: 0.72rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+	.theme-icon-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.1rem;
+		height: 2.1rem;
+		border-radius: 999px;
+		border: 1px solid var(--rule);
 		color: var(--ink-muted);
-		padding: 0.25rem 0;
-		border-bottom: 1px solid var(--rule-strong);
-		transition: color 150ms ease, border-color 150ms ease;
+		transition:
+			color 150ms ease,
+			border-color 150ms ease,
+			background-color 150ms ease;
 	}
 
-	.theme-btn:hover {
+	.theme-icon-btn:hover {
 		color: var(--vermilion);
-		border-bottom-color: var(--vermilion);
+		border-color: var(--vermilion);
+		background: var(--paper-deep);
 	}
 
 	/* Wrapped Hero */
 	.hero {
-		padding-block: clamp(2.75rem, 6vw, 4.75rem) clamp(2.25rem, 4.5vw, 3.5rem);
+		padding-block: clamp(2.5rem, 5.5vw, 4.25rem) clamp(2.25rem, 4.5vw, 3.25rem);
+	}
+
+	.hero-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 1.5rem 2.5rem;
 	}
 
 	.hero-title {
 		font-weight: 400;
-		font-size: clamp(2.6rem, 6.2vw, 4.6rem);
+		font-size: clamp(2.6rem, 6vw, 4.5rem);
 		line-height: 1.02;
 		letter-spacing: -0.03em;
 		margin: 0;
@@ -290,16 +318,32 @@
 		color: var(--vermilion);
 	}
 
-	.hero-lead {
-		font-size: clamp(1.05rem, 1.55vw, 1.25rem);
-		color: var(--ink-muted);
-		margin: 1rem 0 0;
-		max-width: 52ch;
+	.hero-stats {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem 2.1rem;
+		margin: 0;
 	}
 
-	.hero-lead strong {
+	.hero-stat {
+		display: flex;
+		flex-direction: column-reverse;
+		gap: 0.12rem;
+	}
+
+	.hero-stat dt {
+		font-size: 0.68rem;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+		color: var(--ink-muted);
+	}
+
+	.hero-stat dd {
+		margin: 0;
+		font-size: clamp(1.65rem, 2.8vw, 2.2rem);
+		line-height: 1;
+		letter-spacing: -0.02em;
 		color: var(--ink);
-		font-weight: 500;
 	}
 
 	.top5-wrap {

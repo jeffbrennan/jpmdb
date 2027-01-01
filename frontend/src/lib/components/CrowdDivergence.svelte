@@ -8,7 +8,7 @@
 	let hoveredBucket = $state<DiffBucket | null>(null);
 	let pinnedBucket = $state<DiffBucket | null>(null);
 	let extremeTab = $state<'loves' | 'pans'>('loves');
-	let scope = $state<'all' | '2026'>('all');
+	let scope = $state<'2026' | 'all'>('2026');
 
 	const activeBucket = $derived(hoveredBucket ?? pinnedBucket);
 
@@ -52,6 +52,12 @@
 				(scope === 'all' || e.watched_year === jpmdb.meta.latest_year)
 		)
 	);
+
+	const scopeAvgDiff = $derived.by(() => {
+		const withDiff = scatterEntries.filter((e) => e.imdb_diff !== null);
+		if (withDiff.length === 0) return 0;
+		return withDiff.reduce((s, e) => s + (e.imdb_diff ?? 0), 0) / withDiff.length;
+	});
 
 	const activeExtremes = $derived.by((): ExtremeEntry[] => {
 		if (scope === 'all') {
@@ -117,23 +123,21 @@
 	}
 
 	const BUCKETS: { key: DiffBucket; label: string; color: string }[] = [
-		{ key: 'warmer', label: 'You liked more (+1.0+)', color: 'var(--vermilion)' },
+		{ key: 'warmer', label: 'Liked more (+1.0+)', color: 'var(--vermilion)' },
 		{ key: 'same', label: 'About the same', color: 'var(--ink-muted)' },
-		{ key: 'harsher', label: 'You liked less (−1.0−)', color: 'var(--cobalt)' }
+		{ key: 'harsher', label: 'Liked less (−1.0−)', color: 'var(--cobalt)' }
 	];
 </script>
 
 <div class="crowd-controls control-strip">
 	<div class="tab-group" role="group" aria-label="Timeframe">
-		<span class="tab-label">Show</span>
-		<button class="tab-btn" aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>
-			All 11 yrs
-		</button>
 		<button class="tab-btn" aria-pressed={scope === '2026'} onclick={() => (scope = '2026')}>
-			2026 only
+			2026
+		</button>
+		<button class="tab-btn" aria-pressed={scope === 'all'} onclick={() => (scope = 'all')}>
+			All years
 		</button>
 	</div>
-	<span class="mono season-note">TV shows use season-specific IMDb scores</span>
 </div>
 
 <div class="crowd-grid">
@@ -161,10 +165,8 @@
 				</span>
 			{:else}
 				<span class="mono sc-kicker">
-					{scatterEntries.length.toLocaleString()} titles · avg gap
-					{fmtDiff(jpmdb.meta.overall_diff_mean)}
+					{scatterEntries.length.toLocaleString()} titles · avg gap {fmtDiff(scopeAvgDiff, 2)}
 				</span>
-				<span class="mono sc-hint">Hover any dot</span>
 			{/if}
 		</div>
 
@@ -215,10 +217,10 @@
 			/>
 
 			<text x={xPos(3.2)} y={yPos(8.7)} class="callout-label" fill="var(--vermilion)">
-				You liked it more
+				Liked more
 			</text>
-			<text x={xPos(7.0)} y={yPos(2.2)} class="callout-label" fill="var(--cobalt)">
-				You liked it less
+			<text x={xPos(7.3)} y={yPos(2.2)} class="callout-label" fill="var(--cobalt)">
+				Liked less
 			</text>
 
 			<!-- Scatter points with interactive legend highlighting -->
@@ -231,10 +233,10 @@
 							cy={yPos(e.rating)}
 							r={activeBucket && matches
 								? scope === '2026'
-									? 4.2
+									? 4.4
 									: 2.9
 								: scope === '2026'
-									? 3.3
+									? 3.4
 									: 2.3}
 							fill={diffColor(e.imdb_diff)}
 							opacity={activeBucket
@@ -242,7 +244,7 @@
 									? 0.92
 									: 0.06
 								: scope === '2026'
-									? 0.72
+									? 0.74
 									: 0.42}
 						/>
 					{/if}
@@ -298,11 +300,11 @@
 		</div>
 	</div>
 
-	<!-- Right: Your Biggest Hot Takes -->
+	<!-- Right: Biggest Hot Takes -->
 	<div class="extremes-col">
 		<div class="extremes-head">
-			<span class="mono ext-kicker">Your biggest hot takes</span>
-			<div class="tab-group" role="group" aria-label="Hot take direction">
+			<span class="mono ext-kicker">Biggest gaps</span>
+			<div class="tab-group" role="group" aria-label="Gap direction">
 				<button
 					class="tab-btn"
 					aria-pressed={extremeTab === 'loves'}
@@ -334,11 +336,13 @@
 							>
 								{item.title}
 							</a>
-							<span
-								class={['mono', 'extreme-year', item.watched_year === 2026 && 'is-2026']}
-							>
-								{item.watched_year}
-							</span>
+							{#if scope === 'all'}
+								<span
+									class={['mono', 'extreme-year', item.watched_year === 2026 && 'is-2026']}
+								>
+									{item.watched_year}
+								</span>
+							{/if}
 						</div>
 						<div class="mono extreme-nums">
 							<span class="num-you">{fmtRating(item.rating)}</span>
@@ -366,11 +370,6 @@
 </div>
 
 <style>
-	.season-note {
-		font-size: 0.7rem;
-		color: var(--ink-faint);
-	}
-
 	.scatter-col,
 	.extremes-col {
 		min-width: 0;
@@ -384,12 +383,7 @@
 	}
 
 	@media (max-width: 900px) {
-		.scatter-col,
-	.extremes-col {
-		min-width: 0;
-	}
-
-	.crowd-grid {
+		.crowd-grid {
 			grid-template-columns: 1fr;
 			gap: 2.25rem;
 		}
@@ -408,13 +402,6 @@
 	.sc-kicker {
 		font-size: 0.72rem;
 		color: var(--ink-muted);
-	}
-
-	.sc-hint {
-		font-size: 0.68rem;
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
-		color: var(--ink-faint);
 	}
 
 	.sc-title {
