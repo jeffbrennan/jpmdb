@@ -7,18 +7,19 @@ export interface WatchEntry {
 	title: string;
 	title_original: string;
 	tconst: string;
-	format: 'Film' | 'TV' | 'Miniseries' | 'Short' | 'Special' | string;
+	format: 'Film' | 'TV' | 'Miniseries' | 'Short' | 'Special';
 	category: string;
 	season: number | null;
 	start_year: number | null;
 	release_age: number | null;
-	age_bucket: 'New Release' | 'Recent' | 'Catalog' | 'Nostalgia' | 'Unknown' | string;
+	age_bucket: 'New Release' | 'Recent' | 'Catalog' | 'Nostalgia' | 'Unknown';
 	release_decade: number | null;
 	runtime_minutes: number | null;
 	genres: string[];
 	rating: number;
 	imdb: number | null;
 	imdb_diff: number | null;
+	imdb_is_season: boolean;
 	votes: number | null;
 	trend_micro: number;
 	trend_macro: number;
@@ -30,9 +31,11 @@ export interface WatchEntry {
 export interface HighlightRef {
 	id: string;
 	title: string;
+	tconst: string;
 	rating: number;
 	imdb: number | null;
 	start_year: number | null;
+	watched_year: number;
 	format: string;
 }
 
@@ -68,7 +71,7 @@ export interface YearlySummary {
 
 export interface FormatYearlyPoint {
 	year: number;
-	format: string;
+	format: 'Film' | 'TV' | 'Short' | 'Special';
 	count: number;
 	share: number;
 	mean: number;
@@ -76,7 +79,7 @@ export interface FormatYearlyPoint {
 
 export interface AgeBucketYearlyPoint {
 	year: number;
-	bucket: string;
+	bucket: 'New Release' | 'Recent' | 'Catalog' | 'Nostalgia';
 	count: number;
 	share: number;
 	mean: number;
@@ -105,6 +108,7 @@ export interface GenreProfile {
 	pct_high: number;
 	pct_low: number;
 	yearly: { year: number; count: number; mean: number }[];
+	top_titles: HighlightRef[];
 }
 
 export interface RatingBucketYear {
@@ -121,6 +125,7 @@ export interface ExtremeEntry {
 	start_year: number | null;
 	rating: number;
 	imdb: number;
+	imdb_is_season: boolean;
 	diff: number;
 	votes: number | null;
 }
@@ -139,9 +144,11 @@ export interface MetaSummary {
 	new_mean: number;
 	nostalgia_mean: number;
 	median_release_age: number;
+	top_latest: HighlightRef[];
+	top_nostalgia_latest: HighlightRef[];
 }
 
-export interface JpmdbAnalyticsBundle {
+export interface JpmdbBundle {
 	meta: MetaSummary;
 	yearly: YearlySummary[];
 	format_yearly: FormatYearlyPoint[];

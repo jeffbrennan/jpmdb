@@ -97,16 +97,16 @@
 			</select>
 
 			<select
-				aria-label="Filter by medium"
+				aria-label="Filter by type"
 				class="ledger-select mono"
 				bind:value={formatFilter}
 				onchange={() => (page = 0)}
 			>
-				<option value="all">All media</option>
-				<option value="Film">Film</option>
-				<option value="TV">TV & Miniseries</option>
-				<option value="Short">Short</option>
-				<option value="Special">Special</option>
+				<option value="all">All types</option>
+				<option value="Film">Movies</option>
+				<option value="TV">TV</option>
+				<option value="Short">Shorts</option>
+				<option value="Special">Specials</option>
 			</select>
 
 			<select
@@ -116,16 +116,16 @@
 				onchange={() => (page = 0)}
 			>
 				<option value="all">All eras</option>
-				<option value="New Release">New Release (≤1 yr)</option>
+				<option value="New Release">New release (≤1 yr)</option>
 				<option value="Recent">Recent (2–5 yrs)</option>
-				<option value="Catalog">Catalog (6–15 yrs)</option>
-				<option value="Nostalgia">Nostalgia (16+ yrs)</option>
+				<option value="Catalog">Older (6–15 yrs)</option>
+				<option value="Nostalgia">Throwback (16+ yrs)</option>
 			</select>
 		</div>
 	</div>
 
 	<div class="ledger-status mono">
-		<span>{filtered.length.toLocaleString()} entries</span>
+		<span>{filtered.length.toLocaleString()} watches</span>
 		{#if totalPages > 1}
 			<div class="pager">
 				<button
@@ -157,15 +157,15 @@
 						</button>
 					</th>
 					<th class="col-title">Title</th>
-					<th class="col-meta">Medium</th>
+					<th class="col-meta">Type</th>
 					<th class="col-num">
 						<button onclick={() => toggleSort('start_year')}>
-							Rel. {sortField === 'start_year' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+							Year {sortField === 'start_year' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
 						</button>
 					</th>
 					<th class="col-bar">
 						<button onclick={() => toggleSort('rating')}>
-							Juan {sortField === 'rating' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+							You {sortField === 'rating' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
 						</button>
 					</th>
 					<th class="col-num">
@@ -175,7 +175,7 @@
 					</th>
 					<th class="col-num">
 						<button onclick={() => toggleSort('imdb_diff')}>
-							Δ {sortField === 'imdb_diff' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
+							Diff {sortField === 'imdb_diff' ? (sortDir === 'desc' ? '↓' : '↑') : ''}
 						</button>
 					</th>
 					<th class="col-num hide-sm">Votes</th>
@@ -200,7 +200,7 @@
 						</td>
 						<td class="mono col-meta">
 							<span class="swatch" style:background={formatColor(row.format)}></span>
-							{row.format}
+							{row.format === 'Film' ? 'Movie' : row.format}
 						</td>
 						<td class="mono col-num muted">{row.start_year ?? '—'}</td>
 						<td class="mono col-bar">
@@ -219,7 +219,14 @@
 								<strong class="score-val">{fmtRating(row.rating)}</strong>
 							</div>
 						</td>
-						<td class="mono col-num muted">{fmtRating(row.imdb)}</td>
+						<td
+							class="mono col-num muted"
+							title={row.imdb_is_season && row.season
+								? `Season ${row.season} IMDb average`
+								: 'IMDb rating'}
+						>
+							{fmtRating(row.imdb)}
+						</td>
 						<td class="mono col-num" style:color={diffColor(row.imdb_diff)}>
 							{fmtSigned(row.imdb_diff)}
 						</td>
@@ -249,64 +256,63 @@
 		background: transparent;
 		border: none;
 		border-bottom: 1px solid var(--rule-strong);
-		padding: 0.4rem 0;
+		padding: 0.45rem 0;
 		outline: none;
+		transition: border-color 150ms ease;
 	}
 
 	.ledger-search:focus {
 		border-bottom-color: var(--vermilion);
 	}
 
+	.ledger-search::placeholder {
+		color: var(--ink-faint);
+	}
+
 	.ledger-selects {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.65rem 1.1rem;
+		gap: 0.65rem 1rem;
 	}
 
 	.ledger-select {
 		font-size: 0.76rem;
-		color: var(--ink-muted);
-		background: transparent;
-		border: none;
-		border-bottom: 1px solid var(--rule);
-		padding: 0.35rem 0.2rem;
-		cursor: pointer;
-	}
-
-	.ledger-select:focus {
-		outline: none;
 		color: var(--ink);
-		border-bottom-color: var(--vermilion);
+		background: var(--paper-deep);
+		border: 1px solid var(--rule);
+		border-radius: 3px;
+		padding: 0.4rem 0.6rem;
+		cursor: pointer;
 	}
 
 	.ledger-status {
 		display: flex;
-		align-items: center;
 		justify-content: space-between;
-		padding: 0.65rem 0;
-		font-size: 0.72rem;
+		align-items: center;
+		padding-block: 0.75rem;
+		font-size: 0.74rem;
 		color: var(--ink-muted);
 	}
 
 	.pager {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
 		gap: 0.85rem;
 	}
 
 	.pager-btn {
-		font-family: var(--font-mono);
-		font-size: 0.72rem;
 		color: var(--ink);
-		transition: color 150ms ease;
+		padding: 0.15rem 0.35rem;
+		border-bottom: 1px solid transparent;
 	}
 
 	.pager-btn:hover:not(:disabled) {
 		color: var(--vermilion);
+		border-bottom-color: var(--vermilion);
 	}
 
 	.pager-btn:disabled {
-		opacity: 0.32;
+		color: var(--ink-faint);
 		cursor: default;
 	}
 
@@ -318,25 +324,28 @@
 	.ledger-table {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 0.86rem;
+		text-align: left;
 	}
 
 	.ledger-table th {
-		text-align: left;
-		font-size: 0.68rem;
+		font-size: 0.7rem;
+		font-weight: 400;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		color: var(--ink-muted);
-		padding: 0.55rem 0.5rem;
-		border-top: 1px solid var(--rule-strong);
+		padding: 0.65rem 0.5rem;
 		border-bottom: 1px solid var(--rule-strong);
 		white-space: nowrap;
 	}
 
+	.ledger-table th button:hover {
+		color: var(--vermilion);
+	}
+
 	.ledger-table td {
-		padding: 0.58rem 0.5rem;
+		padding: 0.62rem 0.5rem;
 		border-bottom: 1px solid var(--rule);
-		vertical-align: baseline;
+		vertical-align: middle;
 	}
 
 	.ledger-table tbody tr:hover {
@@ -344,22 +353,21 @@
 	}
 
 	.col-id {
-		width: 84px;
-		font-size: 0.72rem;
-		white-space: nowrap;
+		width: 5.5rem;
+		font-size: 0.74rem;
 	}
 
 	.col-title {
-		min-width: 210px;
+		min-width: 14rem;
 	}
 
 	.row-title {
-		font-size: 0.98rem;
-		margin-right: 0.55rem;
+		font-size: 1rem;
+		margin-right: 0.65rem;
 	}
 
 	.row-genres {
-		font-size: 0.68rem;
+		font-size: 0.7rem;
 		color: var(--ink-faint);
 	}
 
@@ -375,40 +383,39 @@
 	}
 
 	.col-num {
-		text-align: right !important;
-		font-size: 0.76rem;
+		font-size: 0.78rem;
+		text-align: right;
 		white-space: nowrap;
 	}
 
 	.col-bar {
-		width: 132px;
-		white-space: nowrap;
+		width: 8.5rem;
+		font-size: 0.8rem;
 	}
 
 	.inline-score {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-		width: 100%;
+		gap: 0.55rem;
 	}
 
 	.inline-track {
 		flex: 1;
-		height: 3.5px;
+		height: 3px;
 		background: var(--rule);
-		border-radius: 2px;
+		border-radius: 1.5px;
 		overflow: hidden;
 	}
 
 	.inline-fill {
 		height: 100%;
-		border-radius: 2px;
+		border-radius: 1.5px;
 	}
 
 	.score-val {
-		font-size: 0.78rem;
-		min-width: 3ch;
+		min-width: 2rem;
 		text-align: right;
+		font-weight: 500;
 	}
 
 	.muted {

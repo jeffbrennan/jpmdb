@@ -1,26 +1,21 @@
 <script lang="ts">
-	import {
-		diffColor,
-		eraColor,
-		fmtRating,
-		fmtSigned,
-		formatColor,
-		imdbUrl,
-		jpmdb,
-		smoothPath
-	} from '$lib/data';
+	import { fmtDiff, fmtRating, imdbUrl, jpmdb } from '$lib/data';
 	import type { WatchEntry } from '$lib/types';
 
-	type ColorLens = 'format' | 'era' | 'imdb';
+	type ColorLens = 'format' | 'age' | 'diff';
+	type YearScope = 'all' | number;
 
-	let selectedYear = $state<number | 'all'>('all');
+	let selectedYear = $state<YearScope>('all');
 	let colorLens = $state<ColorLens>('format');
-	let hovered = $state<WatchEntry | null>(null);
-	let pinned = $state<WatchEntry | null>(null);
+	let hoveredIdx = $state<number | null>(null);
+	let hoveredLegend = $state<string | null>(null);
+	let pinnedLegend = $state<string | null>(null);
 
-	const W = 1120;
-	const H = 430;
-	const PAD = { top: 34, right: 24, bottom: 44, left: 42 };
+	const activeLegend = $derived(hoveredLegend ?? pinnedLegend);
+
+	const W = 1040;
+	const H = 390;
+	const PAD = { top: 28, right: 20, bottom: 44, left: 38 };
 	const innerW = W - PAD.left - PAD.right;
 	const innerH = H - PAD.top - PAD.bottom;
 
@@ -30,212 +25,213 @@
 			: jpmdb.entries.filter((e) => e.watched_year === selectedYear)
 	);
 
-	const activeSummary = $derived(
-		selectedYear === 'all' ? null : jpmdb.yearly.find((y) => y.year === selectedYear) ?? null
-	);
-
-	const activeEntry = $derived(hovered ?? pinned);
-
 	const xScale = $derived.by(() => {
 		const n = Math.max(1, visibleEntries.length - 1);
 		return (localIdx: number) => PAD.left + (localIdx / n) * innerW;
 	});
 
 	function yScale(rating: number): number {
-		return PAD.top + ((10 - rating) / 10) * innerH;
+		const clamped = Math.max(0, Math.min(10, rating));
+		return PAD.top + ((10 - clamped) / 10) * innerH;
 	}
 
-	// Year boundary guides in "all" mode
-	const yearSpans = $derived.by(() => {
-		if (selectedYear !== 'all') return [];
-		const map = new Map<number, { start: number; end: number; count: number }>();
-		visibleEntries.forEach((e, i) => {
-			const cur = map.get(e.watched_year);
-			if (!cur) {
-				map.set(e.watched_year, { start: i, end: i, count: 1 });
-			} else {
-				cur.end = i;
-				cur.count += 1;
-			}
-		});
-		return [...map.entries()].map(([year, span]) => {
-			const summary = jpmdb.yearly.find((y) => y.year === year)!;
-			return {
-				year,
-				xStart: xScale(span.start),
-				xMid: xScale((span.start + span.end) / 2),
-				xEnd: xScale(span.end),
-				mean: summary.mean,
-				count: span.count
-			};
-		});
-	});
+	function entryBucketKey(entry: WatchEntry, lens: ColorLens): string {
+		if (lens === 'format') {
+			if (entry.format === 'TV' || entry.format === 'Miniseries') return 'TV';
+			if (entry.format === 'Short') return 'Short';
+			if (entry.format === 'Special') return 'Special';
+			return 'Film';
+		}
+		if (lens === 'age') {
+			return entry.age_bucket;
+		}
+		if (entry.imdb_diff === null) return 'Same';
+		if (entry.imdb_diff >= 1.0) return 'Warmer';
+		if (entry.imdb_diff <= -1.0) return 'Harsher';
+		return 'Same';
+	}
 
-	// Rolling IQR band polygon
-	const iqrBandPath = $derived.by(() => {
-		const entries = visibleEntries;
-		if (entries.length < 4) return '';
-		const step = selectedYear === 'all' ? 6 : 1;
-		const upper: [number, number][] = [];
-		const lower: [number, number][] = [];
-		for (let i = 0; i < entries.length; i += step) {
-			const e = entries[i];
-			const x = xScale(i);
-			upper.push([x, yScale(e.rolling_p75)]);
-			lower.push([x, yScale(e.rolling_p25)]);
+	function entryColor(entry: WatchEntry, lens: ColorLens): string {
+		const key = entryBucketKey(entry, lens);
+		if (lens === 'format') {
+			if (key === 'TV') return 'var(--cobalt)';
+			if (key === 'Short') return 'var(--ochre)';
+			if (key === 'Special') return 'var(--sage)';
+			return 'var(--vermilion)';
 		}
-		if ((entries.length - 1) % step !== 0) {
-			const last = entries[entries.length - 1];
-			const x = xScale(entries.length - 1);
-			upper.push([x, yScale(last.rolling_p75)]);
-			lower.push([x, yScale(last.rolling_p25)]);
+		if (lens === 'age') {
+			if (key === 'New Release') return 'var(--vermilion)';
+			if (key === 'Recent') return 'var(--cobalt)';
+			if (key === 'Catalog') return 'var(--sage)';
+			if (key === 'Nostalgia') return 'var(--ochre)';
+			return 'var(--ink-faint)';
 		}
-		const topStr = upper.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-		const botStr = lower
-			.reverse()
-			.map(([x, y]) => `L ${x.toFixed(1)} ${y.toFixed(1)}`)
-			.join(' ');
-		return `${topStr} ${botStr} Z`;
-	});
+		if (key === 'Warmer') return 'var(--vermilion)';
+		if (key === 'Harsher') return 'var(--cobalt)';
+		return 'var(--ink-muted)';
+	}
 
-	// Smoothed LOWESS curves
-	const microCurvePath = $derived.by(() => {
-		const entries = visibleEntries;
-		const step = selectedYear === 'all' ? 5 : 2;
-		const pts: [number, number][] = [];
-		for (let i = 0; i < entries.length; i += step) {
-			const e = entries[i];
-			const val = selectedYear === 'all' ? e.trend_micro : e.trend_year;
-			pts.push([xScale(i), yScale(val)]);
+	const legendItems = $derived.by(() => {
+		if (colorLens === 'format') {
+			return [
+				{ key: 'Film', label: 'Movies', color: 'var(--vermilion)' },
+				{ key: 'TV', label: 'TV', color: 'var(--cobalt)' },
+				{ key: 'Short', label: 'Shorts', color: 'var(--ochre)' },
+				{ key: 'Special', label: 'Specials', color: 'var(--sage)' }
+			];
 		}
-		const last = entries[entries.length - 1];
-		if (last) {
-			pts.push([
-				xScale(entries.length - 1),
-				yScale(selectedYear === 'all' ? last.trend_micro : last.trend_year)
-			]);
+		if (colorLens === 'age') {
+			return [
+				{ key: 'New Release', label: 'New releases (≤1 yr)', color: 'var(--vermilion)' },
+				{ key: 'Recent', label: 'Recent (2–5 yrs)', color: 'var(--cobalt)' },
+				{ key: 'Catalog', label: 'Older (6–15 yrs)', color: 'var(--sage)' },
+				{ key: 'Nostalgia', label: 'Throwbacks (16+ yrs)', color: 'var(--ochre)' }
+			];
 		}
-		return smoothPath(pts, 0.18);
-	});
-
-	const macroCurvePath = $derived.by(() => {
-		if (selectedYear !== 'all') return '';
-		const entries = visibleEntries;
-		const step = 12;
-		const pts: [number, number][] = [];
-		for (let i = 0; i < entries.length; i += step) {
-			pts.push([xScale(i), yScale(entries[i].trend_macro)]);
-		}
-		const last = entries[entries.length - 1];
-		if (last) pts.push([xScale(entries.length - 1), yScale(last.trend_macro)]);
-		return smoothPath(pts, 0.2);
-	});
-
-	// Single-year notable peak & trough callouts
-	const yearAnnotations = $derived.by(() => {
-		if (selectedYear === 'all' || visibleEntries.length === 0) return [];
-		let peakIdx = 0;
-		let troughIdx = 0;
-		visibleEntries.forEach((e, i) => {
-			if (
-				e.rating > visibleEntries[peakIdx].rating ||
-				(e.rating === visibleEntries[peakIdx].rating &&
-					(e.votes ?? 0) > (visibleEntries[peakIdx].votes ?? 0))
-			) {
-				peakIdx = i;
-			}
-			if (
-				e.rating < visibleEntries[troughIdx].rating ||
-				(e.rating === visibleEntries[troughIdx].rating &&
-					(e.votes ?? 0) > (visibleEntries[troughIdx].votes ?? 0))
-			) {
-				troughIdx = i;
-			}
-		});
 		return [
-			{ kind: 'peak' as const, idx: peakIdx, entry: visibleEntries[peakIdx] },
-			{ kind: 'trough' as const, idx: troughIdx, entry: visibleEntries[troughIdx] }
+			{ key: 'Warmer', label: 'You liked more (+1.0+)', color: 'var(--vermilion)' },
+			{ key: 'Same', label: 'About the same', color: 'var(--ink-muted)' },
+			{ key: 'Harsher', label: 'You liked less (−1.0−)', color: 'var(--cobalt)' }
 		];
 	});
 
-	function dotColor(e: WatchEntry): string {
-		if (colorLens === 'format') return formatColor(e.format);
-		if (colorLens === 'era') return eraColor(e.age_bucket);
-		return diffColor(e.imdb_diff);
-	}
+	// Responsive trendline path (uses tighter local Gaussian curve per year or 11-year wave)
+	const trendPath = $derived.by(() => {
+		if (visibleEntries.length === 0) return '';
+		const step = visibleEntries.length > 500 ? 2 : 1;
+		const pts: string[] = [];
+		for (let i = 0; i < visibleEntries.length; i += step) {
+			const e = visibleEntries[i];
+			const val = selectedYear === 'all' ? e.trend_micro : e.trend_year;
+			pts.push(`${i === 0 ? 'M' : 'L'}${xScale(i).toFixed(1)},${yScale(val).toFixed(1)}`);
+		}
+		const lastIdx = visibleEntries.length - 1;
+		if (lastIdx % step !== 0) {
+			const last = visibleEntries[lastIdx];
+			const val = selectedYear === 'all' ? last.trend_micro : last.trend_year;
+			pts.push(`L${xScale(lastIdx).toFixed(1)},${yScale(val).toFixed(1)}`);
+		}
+		return pts.join(' ');
+	});
+
+	// Year boundaries & spans for the 11-year view
+	const yearSpans = $derived.by(() => {
+		if (selectedYear !== 'all') return [];
+		const spans: {
+			year: number;
+			startX: number;
+			endX: number;
+			midX: number;
+			avg: number;
+		}[] = [];
+		let cursor = 0;
+		for (const y of jpmdb.yearly) {
+			const startX = xScale(cursor);
+			const endX = xScale(cursor + y.count - 1);
+			spans.push({
+				year: y.year,
+				startX,
+				endX,
+				midX: (startX + endX) / 2,
+				avg: y.mean
+			});
+			cursor += y.count;
+		}
+		return spans;
+	});
+
+	// Single-year high/low callouts
+	const yearAnnotations = $derived.by(() => {
+		if (selectedYear === 'all' || visibleEntries.length === 0) return [];
+		let peakIdx = 0;
+		let lowIdx = 0;
+		for (let i = 1; i < visibleEntries.length; i++) {
+			if (visibleEntries[i].rating > visibleEntries[peakIdx].rating) peakIdx = i;
+			if (visibleEntries[i].rating < visibleEntries[lowIdx].rating) lowIdx = i;
+		}
+		return [
+			{ idx: peakIdx, entry: visibleEntries[peakIdx], kind: 'high' as const },
+			{ idx: lowIdx, entry: visibleEntries[lowIdx], kind: 'low' as const }
+		];
+	});
+
+	const activeSummary = $derived(
+		selectedYear === 'all'
+			? null
+			: (jpmdb.yearly.find((y) => y.year === selectedYear) ?? null)
+	);
+
+	const activeEntry = $derived(hoveredIdx !== null ? visibleEntries[hoveredIdx] ?? null : null);
+
+	let svgEl = $state<SVGSVGElement | null>(null);
 
 	function handlePointerMove(event: PointerEvent) {
-		const svg = event.currentTarget as SVGSVGElement;
-		const rect = svg.getBoundingClientRect();
+		if (!svgEl || visibleEntries.length === 0) return;
+		const rect = svgEl.getBoundingClientRect();
 		const relX = ((event.clientX - rect.left) / rect.width) * W;
 		const relY = ((event.clientY - rect.top) / rect.height) * H;
-		if (relX < PAD.left - 8 || relX > W - PAD.right + 8) {
-			hovered = null;
-			return;
-		}
-
-		const n = visibleEntries.length;
-		if (n === 0) return;
-
-		const approxIdx = Math.round(((relX - PAD.left) / innerW) * (n - 1));
+		const t = Math.max(0, Math.min(1, (relX - PAD.left) / innerW));
+		const approx = Math.round(t * (visibleEntries.length - 1));
 		const windowRadius = selectedYear === 'all' ? 14 : 6;
-		const start = Math.max(0, approxIdx - windowRadius);
-		const end = Math.min(n - 1, approxIdx + windowRadius);
+		const lo = Math.max(0, approx - windowRadius);
+		const hi = Math.min(visibleEntries.length - 1, approx + windowRadius);
 
-		let best: WatchEntry = visibleEntries[Math.max(0, Math.min(n - 1, approxIdx))];
+		let bestIdx = approx;
 		let bestDist = Infinity;
-		for (let i = start; i <= end; i++) {
+		for (let i = lo; i <= hi; i++) {
 			const e = visibleEntries[i];
+			if (activeLegend && entryBucketKey(e, colorLens) !== activeLegend) continue;
 			const dx = xScale(i) - relX;
 			const dy = yScale(e.rating) - relY;
-			// Weight x slightly more so horizontal scrubbing feels fluid
-			const dist = dx * dx * 1.4 + dy * dy;
-			if (dist < bestDist) {
-				bestDist = dist;
-				best = e;
+			const d = dx * dx + dy * dy * 0.45;
+			if (d < bestDist) {
+				bestDist = d;
+				bestIdx = i;
 			}
 		}
-		hovered = best;
+		hoveredIdx = bestIdx;
 	}
 
 	function handlePointerLeave() {
-		hovered = null;
+		hoveredIdx = null;
 	}
 
-	function handleClick() {
-		if (hovered) {
-			pinned = pinned?.id === hovered.id ? null : hovered;
-		}
+	function setLens(next: ColorLens) {
+		colorLens = next;
+		hoveredLegend = null;
+		pinnedLegend = null;
 	}
 
-	const hoveredLocalIdx = $derived(
-		activeEntry ? visibleEntries.findIndex((e) => e.id === activeEntry.id) : -1
-	);
+	function togglePin(key: string) {
+		pinnedLegend = pinnedLegend === key ? null : key;
+	}
 
-	const yTicks = [0, 2, 4, 6, 8, 10];
+	const hoveredLocalIdx = $derived(hoveredIdx ?? -1);
+	const dotRadius = $derived(selectedYear === 'all' ? 2.15 : 3.7);
 </script>
 
-<div class="barometer">
+<div class="timeline-wrap">
+	<!-- Controls -->
 	<div class="control-strip">
-		<div class="tab-group" role="group" aria-label="Time span">
-			<span class="tab-label">Span</span>
+		<div class="tab-group" role="group" aria-label="Year">
+			<span class="tab-label">Year</span>
 			<button
 				class="tab-btn"
 				aria-pressed={selectedYear === 'all'}
 				onclick={() => {
 					selectedYear = 'all';
-					pinned = null;
+					hoveredIdx = null;
 				}}
 			>
-				2016–2026
+				All 11 yrs
 			</button>
 			{#each jpmdb.meta.years as yr}
 				<button
-					class={["tab-btn", yr === jpmdb.meta.latest_year && "year-latest"]}
+					class={['tab-btn', yr === jpmdb.meta.latest_year && 'year-latest']}
 					aria-pressed={selectedYear === yr}
 					onclick={() => {
 						selectedYear = yr;
-						pinned = null;
+						hoveredIdx = null;
 					}}
 				>
 					{yr}
@@ -243,37 +239,27 @@
 			{/each}
 		</div>
 
-		<div class="tab-group" role="group" aria-label="Color lens">
+		<div class="tab-group" role="group" aria-label="Color by">
 			<span class="tab-label">Color</span>
-			<button
-				class="tab-btn"
-				aria-pressed={colorLens === 'format'}
-				onclick={() => (colorLens = 'format')}
-			>
-				Medium
+			<button class="tab-btn" aria-pressed={colorLens === 'format'} onclick={() => setLens('format')}>
+				Type
 			</button>
-			<button
-				class="tab-btn"
-				aria-pressed={colorLens === 'era'}
-				onclick={() => (colorLens = 'era')}
-			>
-				Era
+			<button class="tab-btn" aria-pressed={colorLens === 'age'} onclick={() => setLens('age')}>
+				Release era
 			</button>
-			<button
-				class="tab-btn"
-				aria-pressed={colorLens === 'imdb'}
-				onclick={() => (colorLens = 'imdb')}
-			>
-				vs IMDb
+			<button class="tab-btn" aria-pressed={colorLens === 'diff'} onclick={() => setLens('diff')}>
+				vs. IMDb
 			</button>
 		</div>
 	</div>
 
-	<!-- Fixed-height archival readout strip -->
+	<!-- Live Readout Bar -->
 	<div class="readout" aria-live="polite">
 		{#if activeEntry}
 			<div class="readout-main">
-				<span class="mono readout-id">{activeEntry.id}</span>
+				<span class="mono readout-idx">
+					{activeEntry.watched_year} · #{activeEntry.watched_order}
+				</span>
 				<a
 					class="serif readout-title"
 					href={imdbUrl(activeEntry.tconst)}
@@ -282,84 +268,88 @@
 				>
 					{activeEntry.title}
 				</a>
+				{#if activeEntry.start_year}
+					<span class="mono readout-meta">({activeEntry.start_year})</span>
+				{/if}
 				<span class="mono readout-meta">
-					{activeEntry.start_year ?? '—'} · {activeEntry.format}
+					{activeEntry.format === 'Film' ? 'Movie' : activeEntry.format}
 					{#if activeEntry.genres.length > 0}
 						· {activeEntry.genres.slice(0, 2).join(', ')}
 					{/if}
 				</span>
 			</div>
 			<div class="readout-scores mono">
-				<span class="score-juan">{fmtRating(activeEntry.rating)}</span>
-				<span class="score-sep">/10</span>
-				{#if activeEntry.imdb != null}
-					<span class="score-imdb">IMDb {fmtRating(activeEntry.imdb)}</span>
+				<span class="score-pill">You <strong>{fmtRating(activeEntry.rating)}</strong></span>
+				{#if activeEntry.imdb !== null}
+					<span class="score-muted">
+						IMDb{activeEntry.imdb_is_season && activeEntry.season ? ` S${activeEntry.season}` : ''}
+						{fmtRating(activeEntry.imdb)}
+					</span>
 					<span
 						class="score-diff"
-						style:color={diffColor(activeEntry.imdb_diff)}
+						style:color={activeEntry.imdb_diff !== null && activeEntry.imdb_diff >= 0.5
+							? 'var(--vermilion)'
+							: activeEntry.imdb_diff !== null && activeEntry.imdb_diff <= -0.5
+								? 'var(--cobalt)'
+								: 'var(--ink-muted)'}
 					>
-						({fmtSigned(activeEntry.imdb_diff)})
+						{fmtDiff(activeEntry.imdb_diff)}
 					</span>
 				{/if}
 			</div>
 		{:else if activeSummary}
 			<div class="readout-main">
-				<span class="mono readout-id">{activeSummary.year}</span>
+				<span class="mono readout-idx">{activeSummary.year}</span>
 				<span class="serif readout-title">
-					{activeSummary.count} entries · mean {fmtRating(activeSummary.mean, 2)} · median {fmtRating(activeSummary.median, 1)}
+					{activeSummary.count} watches · {fmtRating(activeSummary.mean, 2)} avg
 				</span>
 				<span class="mono readout-meta">
-					Peak: {activeSummary.peak.title} ({fmtRating(activeSummary.peak.rating)}) · Low: {activeSummary.trough.title} ({fmtRating(activeSummary.trough.rating)})
+					Best: {activeSummary.peak.title} ({fmtRating(activeSummary.peak.rating)}) · Lowest: {activeSummary.trough.title} ({fmtRating(activeSummary.trough.rating)})
 				</span>
 			</div>
-			<div class="readout-hint mono">Scrub to inspect</div>
+			<span class="mono readout-hint">Hover chart to inspect</span>
 		{:else}
 			<div class="readout-main">
-				<span class="mono readout-id">2016–2026</span>
+				<span class="mono readout-idx">2016–2026</span>
 				<span class="serif readout-title">
-					{jpmdb.meta.total_watches.toLocaleString()} watches in exact order · decade mean {fmtRating(jpmdb.meta.overall_mean, 2)}
+					{jpmdb.meta.total_watches.toLocaleString()} watches in order · {fmtRating(jpmdb.meta.overall_mean, 2)} avg
 				</span>
 				<span class="mono readout-meta">
-					2017 high 7.69 → 2026 low 6.75 · Click any year to zoom
+					High: 2017 ({fmtRating(7.69, 2)}) · Low: 2026 ({fmtRating(6.75, 2)})
 				</span>
 			</div>
-			<div class="readout-hint mono">Scrub to inspect</div>
+			<span class="mono readout-hint">Click any year to zoom in</span>
 		{/if}
 	</div>
 
-	<div class="svg-frame">
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<!-- Primary SVG Timeline -->
+	<div class="chart-stage">
 		<svg
+			bind:this={svgEl}
 			viewBox="0 0 {W} {H}"
-			class="barometer-svg"
+			class="timeline-svg"
 			role="img"
-			aria-label="Chronological rating barometer from 2016 to 2026"
+			aria-label="Your ratings in watch order from 2016 to 2026"
 			onpointermove={handlePointerMove}
 			onpointerleave={handlePointerLeave}
-			onclick={handleClick}
 		>
-			<!-- Subtle horizontal gridlines -->
-			{#each yTicks as tick}
+			<!-- Horizontal gridlines -->
+			{#each [0, 2, 4, 6, 8, 10] as tick}
 				<line
 					x1={PAD.left}
 					x2={W - PAD.right}
 					y1={yScale(tick)}
 					y2={yScale(tick)}
 					stroke="var(--rule)"
-					stroke-dasharray={tick === 7 ? 'none' : '2 4'}
+					stroke-width="1"
+					stroke-dasharray={tick === 0 ? undefined : '2 4'}
 				/>
-				<text
-					x={PAD.left - 10}
-					y={yScale(tick) + 3.5}
-					text-anchor="end"
-					class="axis-label"
-				>
+				<text x={PAD.left - 10} y={yScale(tick) + 3.5} text-anchor="end" class="axis-label">
 					{tick}
 				</text>
 			{/each}
 
-			<!-- Decade mean reference rule -->
+			<!-- Overall average reference line -->
 			<line
 				x1={PAD.left}
 				x2={W - PAD.right}
@@ -367,68 +357,65 @@
 				y2={yScale(jpmdb.meta.overall_mean)}
 				stroke="var(--ink-faint)"
 				stroke-width="1"
-				stroke-dasharray="4 4"
+				stroke-dasharray="5 5"
 			/>
 			<text
-				x={W - PAD.right}
-				y={yScale(jpmdb.meta.overall_mean) - 5}
+				x={W - PAD.right - 2}
+				y={yScale(jpmdb.meta.overall_mean) - 6}
 				text-anchor="end"
 				class="axis-label-faint"
 			>
-				decade mean {fmtRating(jpmdb.meta.overall_mean, 2)}
+				11-yr avg {fmtRating(jpmdb.meta.overall_mean, 2)}
 			</text>
 
-			<!-- Year divider hairlines + interactive year column labels -->
+			<!-- Year divider hairlines + interactive year labels -->
 			{#if selectedYear === 'all'}
-				{#each yearSpans as span, idx}
-					{#if idx > 0}
+				{#each yearSpans as span, i}
+					{#if i > 0}
 						<line
-							x1={span.xStart}
-							x2={span.xStart}
+							x1={span.startX}
+							x2={span.startX}
 							y1={PAD.top}
 							y2={H - PAD.bottom}
 							stroke="var(--rule)"
+							stroke-width="1"
 						/>
 					{/if}
 					{#if span.year === jpmdb.meta.latest_year}
 						<rect
-							x={span.xStart}
+							x={span.startX}
 							y={PAD.top}
-							width={W - PAD.right - span.xStart}
+							width={Math.max(0, W - PAD.right - span.startX)}
 							height={innerH}
 							fill="var(--vermilion-soft)"
-							opacity="0.28"
+							opacity="0.22"
 						/>
 					{/if}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<g
-						class="year-tick"
-						onclick={(ev) => {
-							ev.stopPropagation();
+						class="year-axis-btn"
+						onclick={() => {
 							selectedYear = span.year;
-							pinned = null;
+							hoveredIdx = null;
 						}}
 					>
 						<text
-							x={span.xMid}
-							y={H - PAD.bottom + 20}
+							x={span.midX}
+							y={H - PAD.bottom + 18}
 							text-anchor="middle"
 							class="axis-label"
-							style:fill={span.year === jpmdb.meta.latest_year
-								? 'var(--vermilion)'
-								: 'var(--ink-muted)'}
-							style:font-weight={span.year === jpmdb.meta.latest_year ? '600' : '400'}
+							fill={span.year === jpmdb.meta.latest_year ? 'var(--vermilion)' : undefined}
 						>
 							{span.year}
 						</text>
 						<text
-							x={span.xMid}
-							y={H - PAD.bottom + 34}
+							x={span.midX}
+							y={H - PAD.bottom + 31}
 							text-anchor="middle"
 							class="axis-label-faint"
 						>
-							{fmtRating(span.mean, 2)}
+							{fmtRating(span.avg, 2)}
 						</text>
 					</g>
 				{/each}
@@ -437,66 +424,48 @@
 					{const px = $derived(PAD.left + (idx / 4) * innerW)}
 					<text
 						x={px}
-						y={H - PAD.bottom + 22}
+						y={H - PAD.bottom + 20}
 						text-anchor={idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle'}
-						class="axis-label-faint"
+						class="axis-label"
 					>
 						{phase} {selectedYear}
 					</text>
 				{/each}
 			{/if}
 
-			<!-- Rolling IQR volatility ribbon -->
-			{#if iqrBandPath}
-				<path d={iqrBandPath} fill="var(--ink)" opacity="0.06" />
-			{/if}
-
-			<!-- Individual watch marks -->
-			<g pointer-events="none">
+			<!-- Individual watch dots with interactive legend spotlighting -->
+			<g>
 				{#each visibleEntries as entry, i (entry.id)}
+					{const matches = $derived(!activeLegend || entryBucketKey(entry, colorLens) === activeLegend)}
 					<circle
 						cx={xScale(i)}
 						cy={yScale(entry.rating)}
-						r={selectedYear === 'all' ? 2.15 : 4.1}
-						fill={dotColor(entry)}
-						opacity={activeEntry
-							? activeEntry.id === entry.id
-								? 1
-								: 0.25
+						r={activeLegend && matches ? dotRadius + 0.9 : dotRadius}
+						fill={entryColor(entry, colorLens)}
+						opacity={activeLegend
+							? matches
+								? 0.95
+								: 0.08
 							: selectedYear === 'all'
-								? 0.48
-								: 0.72}
+								? 0.45
+								: 0.78}
 					/>
 				{/each}
 			</g>
 
-			<!-- Macro climate curve (all years) -->
-			{#if macroCurvePath}
+			<!-- Responsive local trendline -->
+			{#key `${selectedYear}-${visibleEntries.length}`}
 				<path
-					d={macroCurvePath}
-					fill="none"
-					stroke="var(--ink)"
-					stroke-width="1.5"
-					stroke-dasharray="5 4"
-					opacity="0.45"
-					pointer-events="none"
-				/>
-			{/if}
-
-			<!-- Primary LOWESS emotional barometer curve -->
-			{#key selectedYear}
-				<path
-					d={microCurvePath}
+					d={trendPath}
 					fill="none"
 					stroke="var(--paper)"
-					stroke-width="5.5"
+					stroke-width="5"
 					stroke-linecap="round"
 					stroke-linejoin="round"
-					opacity="0.9"
-					pointer-events="none"
+					opacity={activeLegend ? 0.25 : 0.75}
 				/>
 				<path
-					d={microCurvePath}
+					d={trendPath}
 					fill="none"
 					stroke="var(--vermilion)"
 					stroke-width="2.4"
@@ -504,37 +473,37 @@
 					stroke-linejoin="round"
 					class="draw-line"
 					style="--path-len: 2600"
-					pointer-events="none"
+					opacity={activeLegend ? 0.28 : 1}
 				/>
 			{/key}
 
-			<!-- Direct editorial annotations -->
+			<!-- Clean focal callouts -->
 			{#if selectedYear === 'all' && yearSpans.length > 0}
 				{const y2017 = $derived(yearSpans.find((s) => s.year === 2017))}
 				{const y2026 = $derived(yearSpans.find((s) => s.year === 2026))}
 				{#if y2017}
 					<g pointer-events="none">
-						<text x={y2017.xMid} y={PAD.top - 14} text-anchor="middle" class="callout-label">
-							Warmest year · 7.69
-						</text>
 						<line
-							x1={y2017.xMid}
-							x2={y2017.xMid}
-							y1={PAD.top - 9}
-							y2={yScale(7.9)}
-							stroke="var(--ink-faint)"
+							x1={y2017.midX}
+							x2={y2017.midX}
+							y1={PAD.top + 14}
+							y2={yScale(y2017.avg) - 10}
+							stroke="var(--rule-strong)"
 							stroke-width="1"
 						/>
+						<text x={y2017.midX} y={PAD.top + 9} text-anchor="middle" class="callout-meta">
+							Best year · 7.69
+						</text>
 					</g>
 				{/if}
 				{#if y2026}
 					<g pointer-events="none">
 						<text
-							x={y2026.xMid}
-							y={PAD.top - 14}
-							text-anchor="middle"
-							class="callout-label"
-							style:fill="var(--vermilion)"
+							x={W - PAD.right - 2}
+							y={PAD.top + 9}
+							text-anchor="end"
+							class="callout-meta"
+							fill="var(--vermilion)"
 						>
 							2026 · 6.75 low
 						</text>
@@ -549,14 +518,14 @@
 						<circle
 							cx={ax}
 							cy={ay}
-							r="6.5"
+							r="6"
 							fill="none"
 							stroke="var(--ink)"
-							stroke-width="1.2"
+							stroke-width="1.4"
 						/>
 						<text
 							x={alignEnd ? ax - 10 : ax + 10}
-							y={ann.kind === 'peak' ? ay + 4 : ay - 6}
+							y={ann.kind === 'high' ? ay + 4 : ay - 2}
 							text-anchor={alignEnd ? 'end' : 'start'}
 							class="callout-label"
 						>
@@ -576,55 +545,59 @@
 						x2={hx}
 						y1={PAD.top}
 						y2={H - PAD.bottom}
-						stroke="var(--ink)"
+						stroke="var(--ink-faint)"
 						stroke-width="1"
-						opacity="0.32"
 					/>
 					<circle
 						cx={hx}
 						cy={hy}
-						r="7"
-						fill="var(--paper)"
-						stroke={dotColor(activeEntry)}
-						stroke-width="2.5"
+						r="6"
+						fill={entryColor(activeEntry, colorLens)}
+						stroke="var(--paper)"
+						stroke-width="2"
 					/>
 				</g>
 			{/if}
 		</svg>
 	</div>
 
-	<div class="plate-foot">
-		<div class="legend">
-			{#if colorLens === 'format'}
-				<span class="legend-item"><span class="swatch" style:background="var(--vermilion)"></span>Film</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--cobalt)"></span>TV & Miniseries</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--ochre)"></span>Short</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--sage)"></span>Special</span>
-			{:else if colorLens === 'era'}
-				<span class="legend-item"><span class="swatch" style:background="var(--vermilion)"></span>New Release (≤1 yr)</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--cobalt)"></span>Recent (2–5 yrs)</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--sage)"></span>Catalog (6–15 yrs)</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--ochre)"></span>Nostalgia (16+ yrs)</span>
-			{:else}
-				<span class="legend-item"><span class="swatch" style:background="var(--vermilion)"></span>Higher than IMDb (+0.75)</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--ink-muted)"></span>Within ±0.75</span>
-				<span class="legend-item"><span class="swatch" style:background="var(--cobalt)"></span>Lower than IMDb (−0.75)</span>
-			{/if}
+	<!-- Interactive Hover-to-Highlight Legend -->
+	<div class="legend-bar">
+		<div class="legend" role="group" aria-label="Highlight category">
+			{#each legendItems as item}
+				<button
+					type="button"
+					class={[
+						'legend-btn',
+						activeLegend === item.key && 'is-active',
+						activeLegend !== null && activeLegend !== item.key && 'is-dim'
+					]}
+					aria-pressed={pinnedLegend === item.key}
+					onpointerenter={() => (hoveredLegend = item.key)}
+					onpointerleave={() => (hoveredLegend = null)}
+					onclick={() => togglePin(item.key)}
+				>
+					<span class="swatch" style:background={item.color}></span>
+					<span>{item.label}</span>
+				</button>
+			{/each}
 		</div>
+
 		<div class="legend">
 			<span class="legend-item">
 				<span class="swatch-line" style:background="var(--vermilion)"></span>
-				LOWESS mood wave
+				<span>Trend</span>
 			</span>
-			<span class="legend-item">
-				<span class="swatch-band"></span>
-				Rolling IQR band
-			</span>
+			<span class="legend-hint">Hover legend to highlight</span>
 		</div>
 	</div>
 </div>
 
 <style>
+	.timeline-wrap {
+		width: 100%;
+	}
+
 	.year-latest {
 		color: var(--vermilion);
 	}
@@ -634,8 +607,8 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		justify-content: space-between;
-		gap: 0.5rem 1.5rem;
-		min-height: 2.25rem;
+		gap: 0.4rem 1.25rem;
+		min-height: 2.15rem;
 		padding-bottom: 0.65rem;
 	}
 
@@ -643,14 +616,12 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		gap: 0.35rem 0.85rem;
-		min-width: 0;
+		gap: 0.35rem 0.75rem;
 	}
 
-	.readout-id {
-		font-size: 0.72rem;
+	.readout-idx {
+		font-size: 0.74rem;
 		color: var(--vermilion);
-		letter-spacing: 0.04em;
 	}
 
 	.readout-title {
@@ -660,83 +631,66 @@
 	}
 
 	.readout-meta {
-		font-size: 0.74rem;
+		font-size: 0.75rem;
 		color: var(--ink-muted);
-	}
-
-	.readout-scores {
-		display: inline-flex;
-		align-items: baseline;
-		gap: 0.3rem;
-		font-size: 0.82rem;
-		flex-shrink: 0;
-	}
-
-	.score-juan {
-		font-size: 1.05rem;
-		font-weight: 600;
-		color: var(--ink);
-	}
-
-	.score-sep,
-	.score-imdb {
-		color: var(--ink-muted);
-		font-size: 0.74rem;
-	}
-
-	.score-imdb {
-		margin-left: 0.55rem;
-	}
-
-	.score-diff {
-		font-size: 0.74rem;
-		font-weight: 600;
 	}
 
 	.readout-hint {
-		font-size: 0.7rem;
+		font-size: 0.68rem;
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		color: var(--ink-faint);
 	}
 
-	.svg-frame {
-		width: 100%;
-		overflow: hidden;
+	.readout-scores {
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+		font-size: 0.78rem;
 	}
 
-	.barometer-svg {
-		display: block;
+	.score-pill strong {
+		color: var(--ink);
+		font-size: 0.92rem;
+	}
+
+	.score-muted {
+		color: var(--ink-muted);
+	}
+
+	.score-diff {
+		font-weight: 600;
+	}
+
+	.chart-stage {
+		width: 100%;
+		position: relative;
+	}
+
+	.timeline-svg {
 		width: 100%;
 		height: auto;
+		display: block;
 		cursor: crosshair;
 		touch-action: pan-y;
 	}
 
-	.year-tick {
+	.year-axis-btn {
 		cursor: pointer;
 	}
 
-	.year-tick:hover text {
-		fill: var(--vermilion) !important;
+	.year-axis-btn:hover text {
+		fill: var(--vermilion);
 	}
 
-	.plate-foot {
+	.legend-bar {
 		display: flex;
 		flex-wrap: wrap;
 		justify-content: space-between;
+		align-items: center;
 		gap: 0.65rem 1.5rem;
-		margin-top: 0.85rem;
-		padding-top: 0.65rem;
+		margin-top: 0.75rem;
+		padding-top: 0.75rem;
 		border-top: 1px solid var(--rule);
-	}
-
-	.swatch-band {
-		width: 14px;
-		height: 8px;
-		background: var(--ink);
-		opacity: 0.14;
-		display: inline-block;
-		border-radius: 1px;
 	}
 </style>

@@ -1,190 +1,134 @@
 <script lang="ts">
-	import { fmtRating, fmtSigned, jpmdb, smoothPath } from '$lib/data';
-	import type { DecadeCell } from '$lib/types';
+	import { fmtRating, imdbUrl, jpmdb } from '$lib/data';
+
+	type SeriesKey = 'new' | 'nostalgia';
+
+	const years = jpmdb.meta.years;
+	const yearly = jpmdb.yearly;
 
 	let hoveredYear = $state<number | null>(null);
-	let hoveredCell = $state<DecadeCell | null>(null);
-	let hoveredAge = $state<number | null>(null);
+	let hoveredSeries = $state<SeriesKey | null>(null);
+	let pinnedSeries = $state<SeriesKey | null>(null);
 
-	const yearly = jpmdb.yearly;
-	const years = jpmdb.meta.years;
-	const activeYear = $derived(
-		yearly.find((y) => y.year === hoveredYear) ?? yearly[yearly.length - 1]
-	);
+	const activeSeries = $derived(hoveredSeries ?? pinnedSeries);
 
-	// Top chart: New Release vs Nostalgia mean trajectory (2016-2026)
-	const W = 1120;
-	const H = 310;
-	const PAD = { top: 34, right: 36, bottom: 42, left: 42 };
+	const W = 1040;
+	const H = 290;
+	const PAD = { top: 28, right: 26, bottom: 38, left: 42 };
 	const innerW = W - PAD.left - PAD.right;
 	const innerH = H - PAD.top - PAD.bottom;
 
 	function xYear(i: number): number {
-		return PAD.left + (i / (years.length - 1)) * innerW;
+		return PAD.left + (i / Math.max(1, years.length - 1)) * innerW;
 	}
 
-	const yMin = 4.0;
-	const yMax = 8.5;
 	function yVal(v: number): number {
-		return PAD.top + ((yMax - v) / (yMax - yMin)) * innerH;
+		const minV = 5.4;
+		const maxV = 8.4;
+		const c = Math.max(minV, Math.min(maxV, v));
+		return PAD.top + ((maxV - c) / (maxV - minV)) * innerH;
 	}
 
-	const newPts: [number, number][] = yearly.map((y, i) => [xYear(i), yVal(y.new_mean ?? 7)]);
-	const nostPts: [number, number][] = yearly.map((y, i) => [xYear(i), yVal(y.nostalgia_mean ?? 6.5)]);
-	const newLine = smoothPath(newPts, 0.18);
-	const nostLine = smoothPath(nostPts, 0.18);
-
-	// Shaded crossover segments between consecutive years
-	const gapPolygons = yearly.slice(0, -1).map((y0, i) => {
-		const y1 = yearly[i + 1];
-		const n0 = y0.new_mean ?? 7;
-		const n1 = y1.new_mean ?? 7;
-		const o0 = y0.nostalgia_mean ?? 6.5;
-		const o1 = y1.nostalgia_mean ?? 6.5;
-		const x0 = xYear(i);
-		const x1 = xYear(i + 1);
-		const nostLeads = o0 + o1 > n0 + n1;
-		return {
-			d: `M ${x0.toFixed(1)} ${yVal(n0).toFixed(1)} L ${x1.toFixed(1)} ${yVal(n1).toFixed(1)} L ${x1.toFixed(1)} ${yVal(o1).toFixed(1)} L ${x0.toFixed(1)} ${yVal(o0).toFixed(1)} Z`,
-			fill: nostLeads ? 'var(--ochre)' : 'var(--vermilion)',
-			opacity: nostLeads ? 0.22 : 0.11
-		};
-	});
-
-	// Bottom-left: Release Age curve (0..65 yrs)
-	const AW = 530;
-	const AH = 285;
-	const APAD = { top: 24, right: 20, bottom: 38, left: 38 };
-	const aInnerW = AW - APAD.left - APAD.right;
-	const aInnerH = AH - APAD.top - APAD.bottom;
-
-	function xAge(age: number): number {
-		return APAD.left + (Math.min(65, Math.max(0, age)) / 65) * aInnerW;
-	}
-	function yAgeRating(r: number): number {
-		return APAD.top + ((10 - r) / 10) * aInnerH;
-	}
-
-	const ageEntries = jpmdb.entries.filter(
-		(e) => e.release_age != null && e.release_age >= 0 && e.release_age <= 65
-	);
-	const ageCurvePath = smoothPath(
-		jpmdb.age_curve.map((p) => [xAge(p.age), yAgeRating(p.smoothed_rating)]),
-		0.2
-	);
-	const activeAgePoint = $derived(
-		hoveredAge != null
-			? jpmdb.age_curve.reduce((best, p) =>
-					Math.abs(p.age - hoveredAge!) < Math.abs(best.age - hoveredAge!) ? p : best
-				)
-			: null
+	const newPath = $derived(
+		yearly
+			.map((y, i) => `${i === 0 ? 'M' : 'L'}${xYear(i).toFixed(1)},${yVal(y.new_mean ?? 7).toFixed(1)}`)
+			.join(' ')
 	);
 
-	// Bottom-right: Decade Raid Matrix (watched_year x release_decade)
-	const decades = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
-	const MW = 530;
-	const MH = 285;
-	const MPAD = { top: 24, right: 16, bottom: 36, left: 52 };
-	const mInnerW = MW - MPAD.left - MPAD.right;
-	const mInnerH = MH - MPAD.top - MPAD.bottom;
+	const nostalgiaPath = $derived(
+		yearly
+			.map(
+				(y, i) =>
+					`${i === 0 ? 'M' : 'L'}${xYear(i).toFixed(1)},${yVal(y.nostalgia_mean ?? 6.5).toFixed(1)}`
+			)
+			.join(' ')
+	);
 
-	const maxCellCount = Math.max(...jpmdb.decade_matrix.map((c) => c.count), 1);
+	const activeYear = $derived(
+		yearly.find((y) => y.year === (hoveredYear ?? jpmdb.meta.latest_year)) ??
+			yearly[yearly.length - 1]
+	);
 
-	function mxYear(yr: number): number {
-		const idx = years.indexOf(yr);
-		return MPAD.left + (idx / (years.length - 1)) * mInnerW;
-	}
-	function myDecade(dec: number): number {
-		const idx = decades.indexOf(dec);
-		return MPAD.top + ((decades.length - 1 - idx) / (decades.length - 1)) * mInnerH;
-	}
-	function cellRadius(count: number): number {
-		return 2.6 + Math.sqrt(count / maxCellCount) * 11.5;
-	}
-	function ratingHeatColor(mean: number): string {
-		if (mean >= 7.8) return 'var(--vermilion)';
-		if (mean >= 7.0) return 'var(--ochre)';
-		if (mean >= 6.0) return 'var(--sage)';
-		return 'var(--cobalt)';
-	}
+	const latest = yearly[yearly.length - 1];
 
-	function handleAgeMove(ev: PointerEvent) {
-		const svg = ev.currentTarget as SVGSVGElement;
-		const rect = svg.getBoundingClientRect();
-		const relX = ((ev.clientX - rect.left) / rect.width) * AW;
-		if (relX < APAD.left || relX > AW - APAD.right) {
-			hoveredAge = null;
-			return;
-		}
-		hoveredAge = Math.round(((relX - APAD.left) / aInnerW) * 65);
+	function togglePin(key: SeriesKey) {
+		pinnedSeries = pinnedSeries === key ? null : key;
 	}
 </script>
 
-<div class="nostalgia-readout">
-	<span class="mono nr-year">{activeYear.year}</span>
-	<div class="nr-stats mono">
-		<span>
-			<i class="swatch" style:background="var(--vermilion)"></i>
-			New (≤1 yr): {Math.round(activeYear.new_share * 100)}% · <strong>{fmtRating(activeYear.new_mean, 2)}</strong>
+<!-- Live Year Readout -->
+<div class="nost-readout mono">
+	<span class="yr-tag">{activeYear.year}</span>
+	<span>
+		New releases <strong>{fmtRating(activeYear.new_mean, 2)}</strong>
+		({Math.round(activeYear.new_share * 100)}% of watches)
+	</span>
+	<span class="sep">/</span>
+	<span>
+		Throwbacks <strong>{fmtRating(activeYear.nostalgia_mean, 2)}</strong>
+		({Math.round(activeYear.nostalgia_share * 100)}% of watches)
+	</span>
+	{#if activeYear.nostalgia_mean !== null && activeYear.new_mean !== null}
+		{const diff = $derived(activeYear.nostalgia_mean - activeYear.new_mean)}
+		<span
+			class="flip-tag"
+			style:color={diff >= 0 ? 'var(--ochre)' : 'var(--vermilion)'}
+		>
+			{diff >= 0 ? `Throwbacks +${diff.toFixed(2)}` : `New +${Math.abs(diff).toFixed(2)}`}
 		</span>
-		<span>
-			<i class="swatch" style:background="var(--ochre)"></i>
-			Nostalgia (16+ yrs): {Math.round(activeYear.nostalgia_share * 100)}% · <strong>{fmtRating(activeYear.nostalgia_mean, 2)}</strong>
-		</span>
-		<span>
-			Nostalgia delta:
-			<strong
-				style:color={(activeYear.nostalgia_mean ?? 0) > (activeYear.new_mean ?? 0)
-					? 'var(--ochre)'
-					: 'var(--vermilion)'}
-			>
-				{fmtSigned((activeYear.nostalgia_mean ?? 0) - (activeYear.new_mean ?? 0), 2)}
-			</strong>
-		</span>
-	</div>
+	{/if}
 </div>
 
-<!-- Top Plate: The 2026 Inversion -->
-<div class="inversion-wrap">
+<!-- Single High-Signal Trajectory Chart -->
+<div class="trajectory-wrap">
 	<svg
 		viewBox="0 0 {W} {H}"
-		class="wide-svg"
+		class="traj-svg"
 		role="img"
-		aria-label="New releases versus nostalgia mean ratings from 2016 to 2026"
+		aria-label="New releases versus throwbacks average score from 2016 to 2026"
+		onpointerleave={() => (hoveredYear = null)}
 	>
-		{#each [4, 5, 6, 7, 8] as t}
+		{#each [5.5, 6.0, 6.5, 7.0, 7.5, 8.0] as r}
 			<line
 				x1={PAD.left}
 				x2={W - PAD.right}
-				y1={yVal(t)}
-				y2={yVal(t)}
+				y1={yVal(r)}
+				y2={yVal(r)}
 				stroke="var(--rule)"
 				stroke-dasharray="2 4"
 			/>
-			<text x={PAD.left - 10} y={yVal(t) + 3.5} text-anchor="end" class="axis-label">
-				{t}
+			<text x={PAD.left - 10} y={yVal(r) + 3.5} text-anchor="end" class="axis-label">
+				{r.toFixed(1)}
 			</text>
 		{/each}
 
-		{#each gapPolygons as poly}
-			<path d={poly.d} fill={poly.fill} opacity={poly.opacity} />
-		{/each}
+		<!-- Highlight 2026 flip column -->
+		<rect
+			x={xYear(years.length - 1) - 24}
+			y={PAD.top}
+			width="48"
+			height={innerH}
+			fill="var(--ochre-soft)"
+			opacity="0.32"
+		/>
 
 		<path
-			d={newLine}
+			d={newPath}
 			fill="none"
 			stroke="var(--vermilion)"
-			stroke-width="2.4"
+			stroke-width={activeSeries === 'new' ? 3.2 : 2.3}
+			opacity={activeSeries === 'nostalgia' ? 0.16 : 1}
 			class="draw-line"
-			style="--path-len: 1500"
+			style="--path-len: 1400"
 		/>
 		<path
-			d={nostLine}
+			d={nostalgiaPath}
 			fill="none"
 			stroke="var(--ochre)"
-			stroke-width="2.4"
+			stroke-width={activeSeries === 'nostalgia' ? 3.4 : 2.6}
+			opacity={activeSeries === 'new' ? 0.16 : 1}
 			class="draw-line"
-			style="--path-len: 1500"
+			style="--path-len: 1400"
 		/>
 
 		{#each yearly as y, i}
@@ -194,11 +138,7 @@
 			{const isActive = $derived(y.year === activeYear.year)}
 			{const colW = $derived(innerW / (years.length - 1))}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<g
-				onpointerenter={() => (hoveredYear = y.year)}
-				onpointerleave={() => (hoveredYear = null)}
-				style="cursor: pointer"
-			>
+			<g onpointerenter={() => (hoveredYear = y.year)}>
 				<rect x={x - colW / 2} y={PAD.top} width={colW} height={innerH} fill="transparent" />
 				{#if isActive}
 					<line
@@ -206,324 +146,245 @@
 						x2={x}
 						y1={PAD.top}
 						y2={H - PAD.bottom}
-						stroke="var(--ink)"
-						opacity="0.22"
+						stroke="var(--ink-faint)"
+						stroke-dasharray="3 3"
 					/>
 				{/if}
 				<circle
 					cx={x}
 					cy={yN}
-					r={isActive ? 5.5 : 3.5}
+					r={isActive ? 5.5 : 3.8}
 					fill="var(--vermilion)"
 					stroke="var(--paper)"
 					stroke-width="1.5"
+					opacity={activeSeries === 'nostalgia' ? 0.16 : 1}
 				/>
 				<circle
 					cx={x}
 					cy={yO}
-					r={isActive ? 5.5 : 3.5}
+					r={isActive ? 5.5 : 3.8}
 					fill="var(--ochre)"
 					stroke="var(--paper)"
 					stroke-width="1.5"
+					opacity={activeSeries === 'new' ? 0.16 : 1}
 				/>
 				<text
 					x={x}
 					y={H - PAD.bottom + 20}
 					text-anchor="middle"
 					class="axis-label"
-					style:fill={isActive ? 'var(--ink)' : 'var(--ink-muted)'}
+					fill={isActive ? 'var(--vermilion)' : undefined}
 				>
 					{y.year}
-				</text>
-				<text
-					x={x}
-					y={H - PAD.bottom + 34}
-					text-anchor="middle"
-					class="axis-label-faint"
-				>
-					{Math.round(y.nostalgia_share * 100)}% old
 				</text>
 			</g>
 		{/each}
 
-		<!-- Editorial callouts directly on the canvas -->
-		<text x={xYear(3)} y={yVal(4.51) + 18} text-anchor="middle" class="callout-label">
-			2019 bad-movie slump · 4.51
-		</text>
+		<!-- Direct 2026 callouts -->
 		<text
-			x={xYear(10) - 8}
-			y={yVal(7.41) - 13}
-			text-anchor="end"
-			class="callout-label"
-			style:fill="var(--ochre)"
-		>
-			2026 inversion · Nostalgia 7.41 (+0.79)
-		</text>
-		<text
-			x={xYear(10) - 8}
-			y={yVal(6.62) + 18}
+			x={xYear(years.length - 1) - 10}
+			y={yVal(latest.nostalgia_mean ?? 7.4) - 12}
 			text-anchor="end"
 			class="callout-meta"
-			style:fill="var(--vermilion)"
+			fill="var(--ochre)"
+			opacity={activeSeries === 'new' ? 0.2 : 1}
 		>
-			New releases 6.62
+			Throwbacks {fmtRating(latest.nostalgia_mean, 2)} (record 17% share)
+		</text>
+		<text
+			x={xYear(years.length - 1) - 10}
+			y={yVal(latest.new_mean ?? 6.6) + 18}
+			text-anchor="end"
+			class="callout-meta"
+			fill="var(--vermilion)"
+			opacity={activeSeries === 'nostalgia' ? 0.2 : 1}
+		>
+			New releases {fmtRating(latest.new_mean, 2)}
 		</text>
 	</svg>
-</div>
 
-<!-- Bottom Paired Sub-Plates -->
-<div class="sub-grid">
-	<div class="sub-panel">
-		<div class="sub-head">
-			<span class="panel-kicker mono">Rating by film age (0–65 years)</span>
-			<span class="mono sub-readout">
-				{#if activeAgePoint}
-					{activeAgePoint.age} yrs old · avg {fmtRating(activeAgePoint.smoothed_rating, 2)} (n={activeAgePoint.count})
-				{:else}
-					Median age watched: {jpmdb.meta.median_release_age} yr
-				{/if}
-			</span>
+	<!-- Interactive Hover-to-Highlight Legend -->
+	<div class="legend-bar">
+		<div class="legend" role="group" aria-label="Highlight era">
+			<button
+				type="button"
+				class={[
+					'legend-btn',
+					activeSeries === 'new' && 'is-active',
+					activeSeries !== null && activeSeries !== 'new' && 'is-dim'
+				]}
+				aria-pressed={pinnedSeries === 'new'}
+				onpointerenter={() => (hoveredSeries = 'new')}
+				onpointerleave={() => (hoveredSeries = null)}
+				onclick={() => togglePin('new')}
+			>
+				<span class="swatch-line" style:background="var(--vermilion)"></span>
+				<span>New releases (same or prior year)</span>
+			</button>
+			<button
+				type="button"
+				class={[
+					'legend-btn',
+					activeSeries === 'nostalgia' && 'is-active',
+					activeSeries !== null && activeSeries !== 'nostalgia' && 'is-dim'
+				]}
+				aria-pressed={pinnedSeries === 'nostalgia'}
+				onpointerenter={() => (hoveredSeries = 'nostalgia')}
+				onpointerleave={() => (hoveredSeries = null)}
+				onclick={() => togglePin('nostalgia')}
+			>
+				<span class="swatch-line" style:background="var(--ochre)"></span>
+				<span>Throwbacks (16+ years old)</span>
+			</button>
 		</div>
-		<svg
-			viewBox="0 0 {AW} {AH}"
-			class="sub-svg"
-			role="img"
-			aria-label="Rating curve by release age from 0 to 65 years"
-			onpointermove={handleAgeMove}
-			onpointerleave={() => (hoveredAge = null)}
-		>
-			{#each [2, 4, 6, 8, 10] as t}
-				<line
-					x1={APAD.left}
-					x2={AW - APAD.right}
-					y1={yAgeRating(t)}
-					y2={yAgeRating(t)}
-					stroke="var(--rule)"
-					stroke-dasharray="2 4"
-				/>
-				<text x={APAD.left - 8} y={yAgeRating(t) + 3.5} text-anchor="end" class="axis-label">
-					{t}
-				</text>
-			{/each}
-
-			{#each [0, 10, 20, 30, 40, 50, 60] as ageTick}
-				<text
-					x={xAge(ageTick)}
-					y={AH - APAD.bottom + 18}
-					text-anchor="middle"
-					class="axis-label"
-				>
-					{ageTick === 0 ? 'New' : `${ageTick}y`}
-				</text>
-			{/each}
-
-			<g pointer-events="none">
-				{#each ageEntries as e}
-					<circle
-						cx={xAge(e.release_age ?? 0)}
-						cy={yAgeRating(e.rating)}
-						r="2"
-						fill={(e.release_age ?? 0) >= 16 ? 'var(--ochre)' : 'var(--ink-muted)'}
-						opacity="0.22"
-					/>
-				{/each}
-			</g>
-
-			<path
-				d={ageCurvePath}
-				fill="none"
-				stroke="var(--paper)"
-				stroke-width="5"
-				opacity="0.9"
-			/>
-			<path
-				d={ageCurvePath}
-				fill="none"
-				stroke="var(--ochre)"
-				stroke-width="2.4"
-				class="draw-line"
-				style="--path-len: 1200"
-			/>
-
-			{#if activeAgePoint}
-				<line
-					x1={xAge(activeAgePoint.age)}
-					x2={xAge(activeAgePoint.age)}
-					y1={APAD.top}
-					y2={AH - APAD.bottom}
-					stroke="var(--ink)"
-					opacity="0.3"
-				/>
-				<circle
-					cx={xAge(activeAgePoint.age)}
-					cy={yAgeRating(activeAgePoint.smoothed_rating)}
-					r="5"
-					fill="var(--paper)"
-					stroke="var(--ochre)"
-					stroke-width="2.2"
-				/>
-			{/if}
-
-			<text x={xAge(50)} y={yAgeRating(8.4)} text-anchor="middle" class="callout-label">
-				Survivorship curve
-			</text>
-		</svg>
-	</div>
-
-	<div class="sub-panel">
-		<div class="sub-head">
-			<span class="panel-kicker mono">Decades raided · watched year × origin decade</span>
-			<span class="mono sub-readout">
-				{#if hoveredCell}
-					{hoveredCell.watched_year} ← {hoveredCell.decade === 1940 ? '≤1940s' : `${hoveredCell.decade}s`}: {hoveredCell.count} · avg {fmtRating(hoveredCell.mean, 2)}
-				{:else}
-					Size = count · Warmth = mean
-				{/if}
-			</span>
-		</div>
-		<svg
-			viewBox="0 0 {MW} {MH}"
-			class="sub-svg"
-			role="img"
-			aria-label="Matrix of watched year by release decade"
-		>
-			{#each decades as dec}
-				<line
-					x1={MPAD.left}
-					x2={MW - MPAD.right}
-					y1={myDecade(dec)}
-					y2={myDecade(dec)}
-					stroke="var(--rule)"
-					stroke-dasharray="2 4"
-				/>
-				<text
-					x={MPAD.left - 10}
-					y={myDecade(dec) + 3.5}
-					text-anchor="end"
-					class="axis-label"
-				>
-					{dec === 1940 ? '≤40s' : `${dec}s`}
-				</text>
-			{/each}
-
-			{#each years as yr, i}
-				{#if i % 2 === 0 || yr === 2026}
-					<text
-						x={mxYear(yr)}
-						y={MH - MPAD.bottom + 18}
-						text-anchor="middle"
-						class="axis-label"
-					>
-						{yr === 2016 || yr === 2026 ? yr : `'${String(yr).slice(2)}`}
-					</text>
-				{/if}
-			{/each}
-
-			{#each jpmdb.decade_matrix as cell}
-				{const isHovered = $derived(hoveredCell?.watched_year === cell.watched_year &&
-					hoveredCell?.decade === cell.decade)}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<circle
-					cx={mxYear(cell.watched_year)}
-					cy={myDecade(cell.decade)}
-					r={cellRadius(cell.count)}
-					fill={ratingHeatColor(cell.mean)}
-					opacity={isHovered ? 1 : 0.72}
-					stroke={isHovered ? 'var(--ink)' : 'var(--paper)'}
-					stroke-width={isHovered ? 1.8 : 0.8}
-					style="cursor: pointer; transition: opacity 150ms ease"
-					onpointerenter={() => (hoveredCell = cell)}
-					onpointerleave={() => (hoveredCell = null)}
-				/>
-			{/each}
-		</svg>
+		<span class="mono legend-hint">Hover legend to highlight</span>
 	</div>
 </div>
+
+<!-- Wrapped Highlight Strip: Favorite 2026 Throwbacks -->
+{#if jpmdb.meta.top_nostalgia_latest.length > 0}
+	<div class="throwback-strip">
+		<span class="mono strip-kicker">Your top 2026 throwbacks</span>
+		<div class="throwback-grid">
+			{#each jpmdb.meta.top_nostalgia_latest as item}
+				<a
+					class="throwback-card"
+					href={imdbUrl(item.tconst)}
+					target="_blank"
+					rel="noreferrer"
+				>
+					<span class="mono tb-year">{item.start_year}</span>
+					<span class="serif tb-title">{item.title}</span>
+					<span class="mono tb-score">{fmtRating(item.rating)}</span>
+				</a>
+			{/each}
+		</div>
+	</div>
+{/if}
 
 <style>
-	.nostalgia-readout {
+	.nost-readout {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.5rem 1.5rem;
+		gap: 0.4rem 0.9rem;
+		font-size: 0.78rem;
+		color: var(--ink-muted);
 		padding-bottom: 0.75rem;
-		margin-bottom: 1rem;
+		margin-bottom: 1.1rem;
 		border-bottom: 1px solid var(--rule);
 	}
 
-	.nr-year {
-		font-size: 0.85rem;
-		color: var(--ochre);
+	.nost-readout strong {
+		color: var(--ink);
+		font-weight: 500;
+	}
+
+	.yr-tag {
+		color: var(--vermilion);
 		font-weight: 600;
 	}
 
-	.nr-stats {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem 1.5rem;
-		font-size: 0.76rem;
-		color: var(--ink-muted);
+	.sep {
+		color: var(--ink-faint);
 	}
 
-	.nr-stats span {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.38rem;
+	.flip-tag {
+		margin-left: auto;
+		font-weight: 600;
 	}
 
-	.nr-stats strong {
-		color: var(--ink);
-	}
-
-	.inversion-wrap {
-		margin-bottom: 2.25rem;
-	}
-
-	.wide-svg,
-	.sub-svg {
-		display: block;
-		width: 100%;
-		height: auto;
-	}
-
-	.sub-svg {
-		cursor: crosshair;
-	}
-
-	.sub-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 2.25rem;
-		padding-top: 1.5rem;
-		border-top: 1px solid var(--rule);
-	}
-
-	@media (max-width: 820px) {
-		.sub-grid {
-			grid-template-columns: 1fr;
-			gap: 1.75rem;
+	@media (max-width: 720px) {
+		.flip-tag {
+			margin-left: 0;
 		}
 	}
 
-	.sub-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.35rem 1rem;
-		margin-bottom: 0.5rem;
+	.trajectory-wrap {
+		margin-bottom: 2rem;
 	}
 
-	.panel-kicker {
+	.traj-svg {
+		width: 100%;
+		height: auto;
+		display: block;
+	}
+
+	.legend-bar {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.65rem 1.5rem;
+		margin-top: 0.75rem;
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--rule);
+	}
+
+	.throwback-strip {
+		padding-top: 1.25rem;
+	}
+
+	.strip-kicker {
+		display: block;
 		font-size: 0.7rem;
-		letter-spacing: 0.1em;
+		letter-spacing: 0.12em;
 		text-transform: uppercase;
+		color: var(--ochre);
+		margin-bottom: 0.85rem;
+	}
+
+	.throwback-grid {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.9rem;
+	}
+
+	@media (max-width: 860px) {
+		.throwback-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	@media (max-width: 480px) {
+		.throwback-grid {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	.throwback-card {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		padding: 0.9rem 1rem;
+		background: var(--paper-deep);
+		border: 1px solid var(--rule);
+		border-top: 2px solid var(--ochre);
+		text-decoration: none;
+		transition: border-color 160ms ease, transform 160ms ease;
+	}
+
+	.throwback-card:hover {
+		border-color: var(--ochre);
+		transform: translateY(-2px);
+	}
+
+	.tb-year {
+		font-size: 0.7rem;
 		color: var(--ink-muted);
 	}
 
-	.sub-readout {
-		font-size: 0.72rem;
+	.tb-title {
+		font-size: 1.02rem;
+		line-height: 1.25;
 		color: var(--ink);
+	}
+
+	.tb-score {
+		margin-top: auto;
+		padding-top: 0.35rem;
+		font-size: 0.82rem;
+		font-weight: 600;
+		color: var(--ochre);
 	}
 </style>

@@ -1,156 +1,184 @@
 <script lang="ts">
-	import { fmtRating, fmtSigned, jpmdb, smoothPath } from '$lib/data';
+	import { fmtRating, jpmdb } from '$lib/data';
+
+	type MediumKey = 'Film' | 'TV' | 'Short' | 'Special';
 
 	let hoveredYear = $state<number | null>(null);
+	let hoveredMedium = $state<MediumKey | null>(null);
+	let pinnedMedium = $state<MediumKey | null>(null);
+
+	const activeMedium = $derived(hoveredMedium ?? pinnedMedium);
 
 	const years = jpmdb.meta.years;
 	const yearly = jpmdb.yearly;
 
-	const activeYear = $derived(
-		yearly.find((y) => y.year === hoveredYear) ?? yearly[yearly.length - 1]
-	);
-
-	// Panel A: Stacked format share ribbon (Film, TV, Short, Special)
-	const W = 540;
-	const H = 310;
-	const PAD = { top: 24, right: 18, bottom: 34, left: 38 };
+	const W = 520;
+	const H = 290;
+	const PAD = { top: 26, right: 20, bottom: 34, left: 40 };
 	const innerW = W - PAD.left - PAD.right;
 	const innerH = H - PAD.top - PAD.bottom;
 
-	function xPos(idx: number): number {
-		return PAD.left + (idx / (years.length - 1)) * innerW;
+	function xPos(i: number): number {
+		return PAD.left + (i / Math.max(1, years.length - 1)) * innerW;
 	}
 
-	function yShare(share: number): number {
-		return PAD.top + (1 - share) * innerH;
+	function yPct(p: number): number {
+		return PAD.top + (1 - p) * innerH;
 	}
 
-	const formatOrder = ['Film', 'TV', 'Short', 'Special'] as const;
-	const formatColors: Record<string, string> = {
-		Film: 'var(--vermilion)',
-		TV: 'var(--cobalt)',
-		Short: 'var(--ochre)',
-		Special: 'var(--sage)'
-	};
-
-	const shareLookup = new Map<string, number>();
-	for (const pt of jpmdb.format_yearly) {
-		shareLookup.set(`${pt.year}:${pt.format}`, pt.share);
+	function yRate(r: number): number {
+		const minR = 5.5;
+		const maxR = 9.0;
+		const clamped = Math.max(minR, Math.min(maxR, r));
+		return PAD.top + ((maxR - clamped) / (maxR - minR)) * innerH;
 	}
 
-	const stackedLayers = $derived.by(() => {
-		const cumPrev = years.map(() => 0);
-		return formatOrder.map((fmt) => {
+	const FORMATS: { key: MediumKey; label: string; color: string }[] = [
+		{ key: 'Film', label: 'Movies', color: 'var(--vermilion)' },
+		{ key: 'TV', label: 'TV', color: 'var(--cobalt)' },
+		{ key: 'Short', label: 'Shorts', color: 'var(--ochre)' },
+		{ key: 'Special', label: 'Specials', color: 'var(--sage)' }
+	];
+
+	const stackedAreas = $derived.by(() => {
+		const byYr = new Map<number, Record<MediumKey, number>>();
+		for (const y of years) {
+			byYr.set(y, { Film: 0, TV: 0, Short: 0, Special: 0 });
+		}
+		for (const pt of jpmdb.format_yearly) {
+			const row = byYr.get(pt.year);
+			if (row) row[pt.format] = pt.share;
+		}
+
+		const cumBottom = years.map(() => 0);
+		return FORMATS.map((fmt) => {
 			const topPts: [number, number][] = [];
 			const botPts: [number, number][] = [];
-			years.forEach((yr, idx) => {
-				const s = shareLookup.get(`${yr}:${fmt}`) ?? 0;
-				const base = cumPrev[idx];
-				const next = Math.min(1, base + s);
-				botPts.push([xPos(idx), yShare(base)]);
-				topPts.push([xPos(idx), yShare(next)]);
-				cumPrev[idx] = next;
+			years.forEach((yr, i) => {
+				const share = byYr.get(yr)?.[fmt.key] ?? 0;
+				const y0 = cumBottom[i];
+				const y1 = Math.min(1, y0 + share);
+				cumBottom[i] = y1;
+				botPts.push([xPos(i), yPct(y0)]);
+				topPts.push([xPos(i), yPct(y1)]);
 			});
-			const topLine = smoothPath(topPts, 0.16);
-			const botRev = [...botPts].reverse();
-			const botLine = botRev
-				.map(([x, y]) => `L ${x.toFixed(1)} ${y.toFixed(1)}`)
-				.join(' ');
-			return {
-				format: fmt,
-				color: formatColors[fmt],
-				path: `${topLine} ${botLine} Z`,
-				topLine
-			};
+			const d =
+				topPts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ') +
+				' ' +
+				botPts
+					.reverse()
+					.map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`)
+					.join(' ') +
+				' Z';
+			return { ...fmt, d };
 		});
 	});
 
-	// Panel B: Rating gap dumbbell (TV mean vs Film mean per year)
-	const yMin = 5.5;
-	const yMax = 9.0;
-	function yRate(r: number): number {
-		return PAD.top + ((yMax - r) / (yMax - yMin)) * innerH;
+	const tvLinePath = $derived(
+		yearly
+			.map(
+				(y, i) =>
+					`${i === 0 ? 'M' : 'L'}${xPos(i).toFixed(1)},${yRate(y.tv_mean ?? 7.5).toFixed(1)}`
+			)
+			.join(' ')
+	);
+
+	const filmLinePath = $derived(
+		yearly
+			.map(
+				(y, i) =>
+					`${i === 0 ? 'M' : 'L'}${xPos(i).toFixed(1)},${yRate(y.film_mean ?? 7.0).toFixed(1)}`
+			)
+			.join(' ')
+	);
+
+	const gapPolygon = $derived.by(() => {
+		const top = yearly.map((y, i) => `${xPos(i).toFixed(1)},${yRate(y.tv_mean ?? 7.5).toFixed(1)}`);
+		const bot = [...yearly]
+			.reverse()
+			.map(
+				(y, revI) =>
+					`${xPos(yearly.length - 1 - revI).toFixed(1)},${yRate(y.film_mean ?? 7.0).toFixed(1)}`
+			);
+		return `M${top.join(' L')} L${bot.join(' L')} Z`;
+	});
+
+	const activeYear = $derived(
+		yearly.find((y) => y.year === (hoveredYear ?? jpmdb.meta.latest_year)) ??
+			yearly[yearly.length - 1]
+	);
+
+	function togglePin(key: MediumKey) {
+		pinnedMedium = pinnedMedium === key ? null : key;
 	}
-
-	const filmLine = smoothPath(
-		yearly.map((y, i) => [xPos(i), yRate(y.film_mean ?? 7)]),
-		0.18
-	);
-	const tvLine = smoothPath(
-		yearly.map((y, i) => [xPos(i), yRate(y.tv_mean ?? 7.5)]),
-		0.18
-	);
-
-	const ratingTicks = [6, 7, 8, 9];
-	const shareTicks = [0, 0.25, 0.5, 0.75, 1];
 </script>
 
-<div class="medium-readout">
-	<div class="mono mr-year">{activeYear.year}</div>
-	<div class="mr-stats mono">
-		<span>
-			<i class="swatch" style:background="var(--vermilion)"></i>
-			Film {activeYear.film_count} ({Math.round((activeYear.film_count / activeYear.count) * 100)}%) · <strong>{fmtRating(activeYear.film_mean, 2)}</strong>
+<div class="medium-readout mono">
+	<span class="yr-tag">{activeYear.year}</span>
+	<span>
+		Movies <strong>{activeYear.film_count}</strong>
+		({Math.round((activeYear.film_count / activeYear.count) * 100)}%) · avg
+		<strong>{fmtRating(activeYear.film_mean, 2)}</strong>
+	</span>
+	<span class="sep">/</span>
+	<span>
+		TV <strong>{activeYear.tv_count}</strong>
+		({Math.round((activeYear.tv_count / activeYear.count) * 100)}%) · avg
+		<strong>{fmtRating(activeYear.tv_mean, 2)}</strong>
+	</span>
+	{#if activeYear.tv_mean !== null && activeYear.film_mean !== null}
+		<span class="gap-tag">
+			TV +{fmtRating(activeYear.tv_mean - activeYear.film_mean, 2)}
 		</span>
-		<span>
-			<i class="swatch" style:background="var(--cobalt)"></i>
-			TV {activeYear.tv_count} ({Math.round((activeYear.tv_count / activeYear.count) * 100)}%) · <strong>{fmtRating(activeYear.tv_mean, 2)}</strong>
-		</span>
-		<span class="mr-gap">
-			TV premium <strong>{fmtSigned((activeYear.tv_mean ?? 0) - (activeYear.film_mean ?? 0), 2)}</strong>
-		</span>
-	</div>
+	{/if}
 </div>
 
 <div class="split-grid">
-	<!-- Left Panel: Composition Shift -->
-	<div class="panel">
-		<div class="panel-kicker mono">Share of annual watches</div>
+	<!-- Left: Share of Watches -->
+	<figure class="panel">
+		<figcaption class="panel-cap">
+			<span class="mono panel-kicker">What you watched</span>
+			<span class="mono panel-note">TV fell from 31% (2018) to 7% (2026)</span>
+		</figcaption>
+
 		<svg
 			viewBox="0 0 {W} {H}"
 			class="panel-svg"
 			role="img"
-			aria-label="Annual watch share by medium from 2016 to 2026"
+			aria-label="Share of movies, TV, shorts, and specials watched each year"
+			onpointerleave={() => (hoveredYear = null)}
 		>
-			{#each shareTicks as t}
+			{#each [0, 0.25, 0.5, 0.75, 1] as p}
 				<line
 					x1={PAD.left}
 					x2={W - PAD.right}
-					y1={yShare(t)}
-					y2={yShare(t)}
+					y1={yPct(p)}
+					y2={yPct(p)}
 					stroke="var(--rule)"
-					stroke-dasharray="2 4"
+					stroke-dasharray={p === 0 ? undefined : '2 4'}
 				/>
-				<text x={PAD.left - 8} y={yShare(t) + 3.5} text-anchor="end" class="axis-label">
-					{Math.round(t * 100)}%
+				<text x={PAD.left - 8} y={yPct(p) + 3.5} text-anchor="end" class="axis-label">
+					{Math.round(p * 100)}%
 				</text>
 			{/each}
 
-			{#each stackedLayers as layer}
+			{#each stackedAreas as area}
+				{const isDim = $derived(activeMedium !== null && activeMedium !== area.key)}
+				{const isFocus = $derived(activeMedium === area.key)}
 				<path
-					d={layer.path}
-					fill={layer.color}
-					opacity={layer.format === 'Film' ? 0.22 : layer.format === 'TV' ? 0.58 : 0.65}
-				/>
-				<path
-					d={layer.topLine}
-					fill="none"
-					stroke={layer.color}
-					stroke-width="1.35"
-					opacity="0.85"
+					d={area.d}
+					fill={area.color}
+					opacity={isFocus ? 0.95 : isDim ? 0.14 : area.key === 'Film' ? 0.78 : 0.85}
+					stroke="var(--paper)"
+					stroke-width="1"
 				/>
 			{/each}
 
-			<!-- Interactive year columns -->
 			{#each years as yr, i}
 				{const x = $derived(xPos(i))}
 				{const colW = $derived(innerW / (years.length - 1))}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<g
-					onpointerenter={() => (hoveredYear = yr)}
-					onpointerleave={() => (hoveredYear = null)}
-					style="cursor: pointer"
-				>
+				<g onpointerenter={() => (hoveredYear = yr)}>
 					<rect
 						x={x - colW / 2}
 						y={PAD.top}
@@ -158,15 +186,15 @@
 						height={innerH}
 						fill="transparent"
 					/>
-					{#if hoveredYear === yr || (hoveredYear === null && yr === 2026)}
+					{#if yr === activeYear.year}
 						<line
 							x1={x}
 							x2={x}
 							y1={PAD.top}
 							y2={H - PAD.bottom}
 							stroke="var(--ink)"
-							stroke-width="1"
-							opacity="0.45"
+							stroke-width="1.2"
+							stroke-dasharray="3 3"
 						/>
 					{/if}
 					{#if i % 2 === 0 || yr === 2026}
@@ -175,57 +203,50 @@
 							y={H - PAD.bottom + 18}
 							text-anchor="middle"
 							class="axis-label"
-							style:fill={yr === activeYear.year ? 'var(--ink)' : 'var(--ink-muted)'}
+							fill={yr === activeYear.year ? 'var(--vermilion)' : undefined}
 						>
 							{yr === 2016 || yr === 2026 ? yr : `'${String(yr).slice(2)}`}
 						</text>
 					{/if}
 				</g>
 			{/each}
-
-			<!-- Direct labels -->
-			<text x={xPos(2)} y={yShare(0.32)} text-anchor="middle" class="callout-label">
-				Film
-			</text>
-			<text
-				x={xPos(2.4)}
-				y={yShare(0.76)}
-				text-anchor="middle"
-				class="callout-label"
-				style:fill="var(--paper)"
-			>
-				TV peak · 31%
-			</text>
-			<text x={xPos(9.6)} y={yShare(0.84)} text-anchor="end" class="callout-meta">
-				TV 6.6% in ’26
-			</text>
 		</svg>
-	</div>
+	</figure>
 
-	<!-- Right Panel: Rating Gap Dumbbell -->
-	<div class="panel">
-		<div class="panel-kicker mono">Mean rating · TV vs Film</div>
+	<!-- Right: Average Rating Gap (TV vs Movies) -->
+	<figure class="panel">
+		<figcaption class="panel-cap">
+			<span class="mono panel-kicker">How you rated them</span>
+			<span class="mono panel-note">TV beat movies all 11 years</span>
+		</figcaption>
+
 		<svg
 			viewBox="0 0 {W} {H}"
 			class="panel-svg"
 			role="img"
-			aria-label="Annual mean rating comparison between TV and Film from 2016 to 2026"
+			aria-label="Average score for TV versus Movies from 2016 to 2026"
+			onpointerleave={() => (hoveredYear = null)}
 		>
-			{#each ratingTicks as t}
+			{#each [6, 7, 8, 9] as r}
 				<line
 					x1={PAD.left}
 					x2={W - PAD.right}
-					y1={yRate(t)}
-					y2={yRate(t)}
+					y1={yRate(r)}
+					y2={yRate(r)}
 					stroke="var(--rule)"
 					stroke-dasharray="2 4"
 				/>
-				<text x={PAD.left - 8} y={yRate(t) + 3.5} text-anchor="end" class="axis-label">
-					{t.toFixed(0)}
+				<text x={PAD.left - 8} y={yRate(r) + 3.5} text-anchor="end" class="axis-label">
+					{r}.0
 				</text>
 			{/each}
 
-			<!-- Connecting vertical stems for each year -->
+			<path
+				d={gapPolygon}
+				fill="var(--cobalt-soft)"
+				opacity={activeMedium && activeMedium !== 'TV' && activeMedium !== 'Film' ? 0.1 : 0.48}
+			/>
+
 			{#each yearly as y, i}
 				{const x = $derived(xPos(i))}
 				{const yF = $derived(yRate(y.film_mean ?? 7))}
@@ -236,27 +257,29 @@
 					x2={x}
 					y1={yT}
 					y2={yF}
-					stroke="var(--cobalt)"
-					stroke-width={isActive ? 2.5 : 1.5}
-					opacity={isActive ? 0.85 : 0.32}
+					stroke={isActive ? 'var(--ink)' : 'var(--rule-strong)'}
+					stroke-width={isActive ? 1.8 : 1}
+					opacity={activeMedium && activeMedium !== 'TV' && activeMedium !== 'Film' ? 0.18 : 1}
 				/>
 			{/each}
 
 			<path
-				d={tvLine}
+				d={tvLinePath}
 				fill="none"
 				stroke="var(--cobalt)"
-				stroke-width="2.2"
+				stroke-width={activeMedium === 'TV' ? 3.2 : 2.3}
+				opacity={activeMedium && activeMedium !== 'TV' ? 0.18 : 1}
 				class="draw-line"
-				style="--path-len: 1200"
+				style="--path-len: 900"
 			/>
 			<path
-				d={filmLine}
+				d={filmLinePath}
 				fill="none"
 				stroke="var(--vermilion)"
-				stroke-width="2.2"
+				stroke-width={activeMedium === 'Film' ? 3.2 : 2.3}
+				opacity={activeMedium && activeMedium !== 'Film' ? 0.18 : 1}
 				class="draw-line"
-				style="--path-len: 1200"
+				style="--path-len: 900"
 			/>
 
 			{#each yearly as y, i}
@@ -266,11 +289,7 @@
 				{const isActive = $derived(y.year === activeYear.year)}
 				{const colW = $derived(innerW / (years.length - 1))}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<g
-					onpointerenter={() => (hoveredYear = y.year)}
-					onpointerleave={() => (hoveredYear = null)}
-					style="cursor: pointer"
-				>
+				<g onpointerenter={() => (hoveredYear = y.year)}>
 					<rect
 						x={x - colW / 2}
 						y={PAD.top}
@@ -281,34 +300,28 @@
 					<circle
 						cx={x}
 						cy={yT}
-						r={isActive ? 5.5 : 3.6}
+						r={isActive ? 5.2 : 3.6}
 						fill="var(--cobalt)"
 						stroke="var(--paper)"
 						stroke-width="1.5"
+						opacity={activeMedium && activeMedium !== 'TV' ? 0.18 : 1}
 					/>
 					<circle
 						cx={x}
 						cy={yF}
-						r={isActive ? 5.5 : 3.6}
+						r={isActive ? 5.2 : 3.6}
 						fill="var(--vermilion)"
 						stroke="var(--paper)"
 						stroke-width="1.5"
+						opacity={activeMedium && activeMedium !== 'Film' ? 0.18 : 1}
 					/>
-					{#if isActive}
-						<text x={x} y={yT - 10} text-anchor="middle" class="callout-meta" style:fill="var(--cobalt)">
-							{fmtRating(y.tv_mean, 2)}
-						</text>
-						<text x={x} y={yF + 16} text-anchor="middle" class="callout-meta" style:fill="var(--vermilion)">
-							{fmtRating(y.film_mean, 2)}
-						</text>
-					{/if}
 					{#if i % 2 === 0 || y.year === 2026}
 						<text
 							x={x}
 							y={H - PAD.bottom + 18}
 							text-anchor="middle"
 							class="axis-label"
-							style:fill={isActive ? 'var(--ink)' : 'var(--ink-muted)'}
+							fill={isActive ? 'var(--vermilion)' : undefined}
 						>
 							{y.year === 2016 || y.year === 2026 ? y.year : `'${String(y.year).slice(2)}`}
 						</text>
@@ -316,22 +329,52 @@
 				</g>
 			{/each}
 
-			<!-- Direct end-of-line labels -->
-			<text x={xPos(0) + 6} y={yRate(8.72)} class="callout-label" style:fill="var(--cobalt)">
-				TV · 7.79 avg
+			<text
+				x={xPos(years.length - 1) - 4}
+				y={yRate(yearly[yearly.length - 1].tv_mean ?? 7.6) - 10}
+				text-anchor="end"
+				class="callout-meta"
+				fill="var(--cobalt)"
+				opacity={activeMedium && activeMedium !== 'TV' ? 0.2 : 1}
+			>
+				TV {fmtRating(yearly[yearly.length - 1].tv_mean, 2)}
 			</text>
-			<text x={xPos(4)} y={yRate(6.15)} text-anchor="middle" class="callout-label" style:fill="var(--vermilion)">
-				Film · 6.88 avg
+			<text
+				x={xPos(years.length - 1) - 4}
+				y={yRate(yearly[yearly.length - 1].film_mean ?? 6.6) + 17}
+				text-anchor="end"
+				class="callout-meta"
+				fill="var(--vermilion)"
+				opacity={activeMedium && activeMedium !== 'Film' ? 0.2 : 1}
+			>
+				Movies {fmtRating(yearly[yearly.length - 1].film_mean, 2)}
 			</text>
 		</svg>
-	</div>
+	</figure>
 </div>
 
-<div class="legend split-legend">
-	<span class="legend-item"><span class="swatch" style:background="var(--vermilion)"></span>Film</span>
-	<span class="legend-item"><span class="swatch" style:background="var(--cobalt)"></span>TV & Miniseries</span>
-	<span class="legend-item"><span class="swatch" style:background="var(--ochre)"></span>Short</span>
-	<span class="legend-item"><span class="swatch" style:background="var(--sage)"></span>Special</span>
+<!-- Shared interactive hover-to-highlight legend -->
+<div class="legend-bar">
+	<div class="legend" role="group" aria-label="Highlight type">
+		{#each FORMATS as fmt}
+			<button
+				type="button"
+				class={[
+					'legend-btn',
+					activeMedium === fmt.key && 'is-active',
+					activeMedium !== null && activeMedium !== fmt.key && 'is-dim'
+				]}
+				aria-pressed={pinnedMedium === fmt.key}
+				onpointerenter={() => (hoveredMedium = fmt.key)}
+				onpointerleave={() => (hoveredMedium = null)}
+				onclick={() => togglePin(fmt.key)}
+			>
+				<span class="swatch" style:background={fmt.color}></span>
+				<span>{fmt.label}</span>
+			</button>
+		{/each}
+	</div>
+	<span class="mono legend-hint">Hover legend to highlight</span>
 </div>
 
 <style>
@@ -339,40 +382,32 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
-		justify-content: space-between;
-		gap: 0.5rem 1.5rem;
+		gap: 0.4rem 0.9rem;
+		font-size: 0.78rem;
+		color: var(--ink-muted);
 		padding-bottom: 0.75rem;
 		margin-bottom: 1.25rem;
 		border-bottom: 1px solid var(--rule);
 	}
 
-	.mr-year {
-		font-size: 0.85rem;
+	.medium-readout strong {
+		color: var(--ink);
+		font-weight: 500;
+	}
+
+	.yr-tag {
 		color: var(--vermilion);
 		font-weight: 600;
 	}
 
-	.mr-stats {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem 1.5rem;
-		font-size: 0.76rem;
-		color: var(--ink-muted);
+	.sep {
+		color: var(--ink-faint);
 	}
 
-	.mr-stats span {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.38rem;
-	}
-
-	.mr-stats strong {
-		color: var(--ink);
-		font-weight: 600;
-	}
-
-	.mr-gap strong {
+	.gap-tag {
+		margin-left: auto;
 		color: var(--cobalt);
+		font-weight: 500;
 	}
 
 	.split-grid {
@@ -384,27 +419,52 @@
 	@media (max-width: 820px) {
 		.split-grid {
 			grid-template-columns: 1fr;
-			gap: 1.75rem;
+			gap: 2rem;
+		}
+		.gap-tag {
+			margin-left: 0;
 		}
 	}
 
+	.panel {
+		margin: 0;
+	}
+
+	.panel-cap {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 0.35rem 1rem;
+		margin-bottom: 0.55rem;
+	}
+
 	.panel-kicker {
-		font-size: 0.7rem;
+		font-size: 0.72rem;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
+		color: var(--ink);
+	}
+
+	.panel-note {
+		font-size: 0.72rem;
 		color: var(--ink-muted);
-		margin-bottom: 0.45rem;
 	}
 
 	.panel-svg {
-		display: block;
 		width: 100%;
 		height: auto;
+		display: block;
 	}
 
-	.split-legend {
-		margin-top: 1rem;
-		padding-top: 0.65rem;
+	.legend-bar {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.65rem 1.5rem;
+		margin-top: 0.85rem;
+		padding-top: 0.75rem;
 		border-top: 1px solid var(--rule);
 	}
 </style>
