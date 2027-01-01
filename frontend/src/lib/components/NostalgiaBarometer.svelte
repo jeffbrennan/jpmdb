@@ -383,6 +383,9 @@
 
 	.trajectory-wrap {
 		margin-bottom: 2rem;
+		padding: 0.85rem 0.75rem 0.45rem;
+		background: var(--paper-deep);
+		border-radius: 6px;
 	}
 
 	.traj-svg {

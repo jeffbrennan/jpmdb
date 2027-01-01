@@ -342,6 +342,12 @@
 		min-width: 0;
 	}
 
+	.scatter-col {
+		padding: 1rem 1.05rem 0.85rem;
+		background: var(--paper-deep);
+		border-radius: 6px;
+	}
+
 	.crowd-grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);

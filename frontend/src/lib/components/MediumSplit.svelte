@@ -501,6 +501,9 @@
 
 	.panel {
 		margin: 0;
+		padding: 1rem 1.05rem 0.75rem;
+		background: var(--paper-deep);
+		border-radius: 6px;
 	}
 
 	.panel-cap {

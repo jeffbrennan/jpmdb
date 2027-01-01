@@ -565,6 +565,12 @@
 		min-width: 0;
 	}
 
+	.rank-col {
+		padding: 1.15rem 1.2rem 1rem;
+		background: var(--paper-deep);
+		border-radius: 6px;
+	}
+
 	.genre-grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -608,8 +614,7 @@
 	.spotlight-col {
 		padding: 1.4rem 1.5rem;
 		background: var(--paper-deep);
-		border: 1px solid var(--rule);
-		border-radius: 4px;
+		border-radius: 6px;
 		display: flex;
 		flex-direction: column;
 		gap: 1.35rem;
