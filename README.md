@@ -73,6 +73,10 @@ uv run pytest
 uv run ruff check
 uv run ty check
 
-# Docker static deployment
-docker compose up -d --build
+# Build and run the production image locally
+docker build -f Dockerfile-frontend -t jpmdb . && docker run --rm -p 8080:80 jpmdb
 ```
+
+Merging to `main` deploys to [jpmdb.jeffbrennan.dev](https://jpmdb.jeffbrennan.dev). `.github/workflows/deploy.yml` runs the checks, pushes an image to GHCR, then runs `scripts/deploy.sh` on the VPS, where Traefik serves it. Other branches are checked and built but not published.
+
+It needs four repository secrets: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` and `VPS_HOST_KEY`. To redeploy, rerun the workflow from the Actions tab. To roll back, revert the commit on `main`.

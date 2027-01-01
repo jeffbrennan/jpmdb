@@ -20,3 +20,4 @@ frontend/.svelte-kit/
 *.DS_Store
 *.idea
 *.sh
+!scripts/deploy.sh
