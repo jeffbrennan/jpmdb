@@ -1,110 +1,91 @@
+from __future__ import annotations
+
 import time
-from pathlib import Path
+from typing import Any
 
 import polars as pl
 import requests
 from bs4 import BeautifulSoup
 
+from jpmdb.common import BRONZE_DIR, GOLD_DIR
+
 
 def dump_imdb_photo(photo_url: str, tconst: str) -> None:
-    path = (
-        Path(__file__).parents[1]
-        / "data"
-        / "bronze"
-        / "imdb"
-        / "photos"
-        / f"{tconst}.jpg"
-    )
-
+    path = BRONZE_DIR / "imdb" / "photos" / f"{tconst}.jpg"
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    response = requests.get(photo_url, headers={"User-Agent": "Mozilla/5.0"})
-    with open(path, "wb") as f:
-        f.write(response.content)
+    response = requests.get(photo_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    response.raise_for_status()
+    path.write_bytes(response.content)
 
 
 def get_imdb_photo_url(tconst: str, photo_id: str) -> str | None:
     source_url = f"https://www.imdb.com/title/{tconst}/mediaviewer/{photo_id}/"
-    response = requests.get(source_url, headers={"User-Agent": "Mozilla/5.0"})
+    response = requests.get(
+        source_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30
+    )
     soup = BeautifulSoup(response.text, "html.parser")
 
-    results = soup.find_all("img")
-    urls = []
-    for result in results:
-        if "data-image-id" in result.attrs and result["data-image-id"].endswith("curr"):
-            urls.append(result["src"])
-            break
-
-    if len(urls) == 0:
-        return None
-
-    return urls[0]
+    for result in soup.find_all("img"):
+        image_id = result.get("data-image-id")
+        src = result.get("src")
+        if isinstance(image_id, str) and image_id.endswith("curr") and isinstance(src, str):
+            return src
+    return None
 
 
 def get_imdb_photo_id(tconst: str) -> str | None:
     url = f"https://www.imdb.com/title/{tconst}/"
-    response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"})
+    response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     soup = BeautifulSoup(response.text, "html.parser")
 
-    results = soup.find_all("a", class_="ipc-lockup-overlay ipc-focusable")
-    photo_ids = []
-    for result in results:
-        try:
-            photo_title = result["aria-label"]
-            if "poster" not in photo_title.lower():
-                continue
-
-            photo_id = result["href"].split("/mediaviewer/")[-1].split("/")[0]
-            photo_ids.append(photo_id)
-            break
-
-        except Exception as e:
-            print(e)
-            continue
-
-    if len(photo_ids) != 1:
-        return None
-
-    return photo_ids[0]
+    for result in soup.find_all("a", class_="ipc-lockup-overlay ipc-focusable"):
+        photo_title = result.get("aria-label")
+        href = result.get("href")
+        if (
+            isinstance(photo_title, str)
+            and "poster" in photo_title.lower()
+            and isinstance(href, str)
+            and "/mediaviewer/" in href
+        ):
+            return href.split("/mediaviewer/")[-1].split("/")[0]
+    return None
 
 
 def scrape_imdb_photo(
-    i: int, n_records: int, record: dict, existing_records: set[str]
+    i: int, n_records: int, record: dict[str, Any], existing_records: set[str]
 ) -> None:
-    print(f"[{i:04d}/{n_records:04d}] {record['primaryTitle']}")
-    if record["tconst"] is None:
+    tconst = record.get("tconst")
+    title = record.get("primaryTitle")
+    print(f"[{i:04d}/{n_records:04d}] {title}")
+    if not isinstance(tconst, str):
         return
 
-    if record["tconst"] in existing_records:
+    if tconst in existing_records:
         print("photo already exists. skipping")
         print("-" * 40)
         return
-    print("scraping photo for", record["primaryTitle"])
+    print("scraping photo for", title)
     time.sleep(1)
-    photo_id = get_imdb_photo_id(record["tconst"])
+    photo_id = get_imdb_photo_id(tconst)
     if photo_id is None:
         return
 
     print("found photo id", photo_id)
-    photo_url = get_imdb_photo_url(record["tconst"], photo_id)
+    photo_url = get_imdb_photo_url(tconst, photo_id)
     if photo_url is None:
         return
 
     print("found photo url", photo_url)
-    dump_imdb_photo(photo_url, record["tconst"])
+    dump_imdb_photo(photo_url, tconst)
     print("-" * 40)
 
 
-def main():
-    base_df_path = Path(__file__).parents[1] / "data" / "gold" / "jpmdb"
-    base_df = pl.read_delta(str(base_df_path))
+def main() -> None:
+    base_df = pl.read_delta(str(GOLD_DIR / "jpmdb"))
     records = base_df.select("tconst", "primaryTitle").to_dicts()
-    existing_records = set(
-        [
-            path.stem
-            for path in Path(__file__).parents[1].glob("data/bronze/imdb/photos/*.jpg")
-        ]
-    )
+    existing_records = {
+        path.stem for path in (BRONZE_DIR / "imdb" / "photos").glob("*.jpg")
+    }
 
     for i, record in enumerate(records, 1):
         try:
