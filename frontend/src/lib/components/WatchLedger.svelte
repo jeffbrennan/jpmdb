@@ -199,7 +199,7 @@
 		</div>
 	{/if}
 
-	<!-- Continuous scroll viewport with natural multi-line title reflow -->
+	<!-- Continuous scroll viewport with natural scroll chaining and multi-line title reflow -->
 	<div class="vlist-viewport" bind:this={scrollerEl} onscroll={onScroll}>
 		{#each visibleRows as row (row.id)}
 			{#if isMobile}
@@ -400,9 +400,9 @@
 	}
 
 	.vlist-viewport {
-		height: min(620px, 70vh);
+		max-height: min(620px, 70vh);
 		overflow-y: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior: auto;
 		-webkit-overflow-scrolling: touch;
 		border-bottom: 1px solid var(--rule);
 	}
