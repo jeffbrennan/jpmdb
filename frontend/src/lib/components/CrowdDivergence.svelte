@@ -5,12 +5,8 @@
 	type DiffBucket = 'warmer' | 'same' | 'harsher';
 
 	let hoveredEntry = $state<WatchEntry | null>(null);
-	let hoveredBucket = $state<DiffBucket | null>(null);
-	let pinnedBucket = $state<DiffBucket | null>(null);
 	let extremeTab = $state<'loves' | 'pans'>('loves');
 	let scope = $state<'2026' | 'all'>('2026');
-
-	const activeBucket = $derived(hoveredBucket ?? pinnedBucket);
 
 	const W = 540;
 	const H = 415;
@@ -106,7 +102,6 @@
 		let bestD = 360;
 		for (const e of scatterEntries) {
 			if (e.imdb === null) continue;
-			if (activeBucket && diffBucket(e.imdb_diff) !== activeBucket) continue;
 			const dx = xPos(e.imdb) - rx;
 			const dy = yPos(e.rating) - ry;
 			const d = dx * dx + dy * dy;
@@ -131,26 +126,6 @@
 	function handleSvgClick(event: MouseEvent) {
 		hoveredEntry = pickClosestDot(event.clientX, event.clientY);
 	}
-
-	function togglePin(b: DiffBucket) {
-		pinnedBucket = pinnedBucket === b ? null : b;
-	}
-
-	function onLegendEnter(e: PointerEvent, b: DiffBucket) {
-		if (e.pointerType !== 'mouse') return;
-		hoveredBucket = b;
-	}
-
-	function onLegendLeave(e: PointerEvent) {
-		if (e.pointerType !== 'mouse') return;
-		hoveredBucket = null;
-	}
-
-	const BUCKETS: { key: DiffBucket; label: string; color: string }[] = [
-		{ key: 'warmer', label: 'Liked more (+1.0+)', color: 'var(--vermilion)' },
-		{ key: 'same', label: 'About the same', color: 'var(--ink-muted)' },
-		{ key: 'harsher', label: 'Liked less (−1.0−)', color: 'var(--cobalt)' }
-	];
 </script>
 
 <div class="crowd-controls control-strip">
@@ -251,29 +226,16 @@
 				Liked less
 			</text>
 
-			<!-- Scatter points with interactive legend highlighting -->
+			<!-- Scatter points -->
 			<g>
 				{#each scatterEntries as e (e.id)}
 					{#if e.imdb !== null}
-						{const matches = $derived(!activeBucket || diffBucket(e.imdb_diff) === activeBucket)}
 						<circle
 							cx={xPos(e.imdb)}
 							cy={yPos(e.rating)}
-							r={activeBucket && matches
-								? scope === '2026'
-									? 4.4
-									: 2.9
-								: scope === '2026'
-									? 3.4
-									: 2.3}
+							r={scope === '2026' ? 3.4 : 2.3}
 							fill={diffColor(e.imdb_diff)}
-							opacity={activeBucket
-								? matches
-									? 0.92
-									: 0.06
-								: scope === '2026'
-									? 0.74
-									: 0.42}
+							opacity={scope === '2026' ? 0.74 : 0.42}
 						/>
 					{/if}
 				{/each}
@@ -303,29 +265,6 @@
 				Your score →
 			</text>
 		</svg>
-
-		<!-- Interactive Hover-to-Highlight Legend -->
-		<div class="legend-bar">
-			<div class="legend" role="group" aria-label="Highlight agreement level">
-				{#each BUCKETS as b}
-					<button
-						type="button"
-						class={[
-							'legend-btn',
-							activeBucket === b.key && 'is-active',
-							activeBucket !== null && activeBucket !== b.key && 'is-dim'
-						]}
-						aria-pressed={pinnedBucket === b.key}
-						onpointerenter={(e) => onLegendEnter(e, b.key)}
-						onpointerleave={onLegendLeave}
-						onclick={() => togglePin(b.key)}
-					>
-						<span class="swatch" style:background={b.color}></span>
-						<span>{b.label}</span>
-					</button>
-				{/each}
-			</div>
-		</div>
 	</div>
 
 	<!-- Right: Biggest Gaps -->
@@ -455,12 +394,6 @@
 		height: auto;
 		display: block;
 		cursor: crosshair;
-	}
-
-	.legend-bar {
-		margin-top: 0.75rem;
-		padding-top: 0.75rem;
-		border-top: 1px solid var(--rule);
 	}
 
 	.extremes-head {
