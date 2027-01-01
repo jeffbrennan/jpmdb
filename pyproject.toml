@@ -1,7 +1,7 @@
 [project]
 name = "jpmdb"
 version = "0.2.0"
-description = "A personalized movie database and emotional barometer for Juan"
+description = "A personalized movie and TV database for my friend Juan"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
