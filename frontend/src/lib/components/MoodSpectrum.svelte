@@ -470,7 +470,7 @@
 							/>
 						{/each}
 
-						{#each ['Ja', 'Fe', 'Ma', 'Ap', 'Ma', 'Ju', 'Ju', 'Au', 'Se', 'Oc', 'No', 'De'] as month, i}
+						{#each ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as month, i}
 							<text
 								x={x2026((i + 0.5) / 12)}
 								y={SH - 5}
