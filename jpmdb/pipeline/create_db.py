@@ -1,27 +1,32 @@
-from pathlib import Path
+from __future__ import annotations
 
 import duckdb
 
+from jpmdb.common import DATA_DIR
 
-def create_db():
-    db_path = Path(__file__).parents[1] / "data" / "jpmdb.duckdb"
+
+def create_db() -> None:
+    db_path = DATA_DIR / "jpmdb.duckdb"
     conn = duckdb.connect(str(db_path))
 
-    base_dir = Path(__file__).parents[1] / "data"
     tables = [
-        "silver/imdb/title_basics",
-        "silver/imdb/title_ratings",
-        "silver/jpmdb/jpmdb_cleaned",
-        "silver/jpmdb/stg_jpmdb_combined",
-        "silver/jpmdb/stg_jpmdb_combined",
-        "gold/jpmdb",
+        ("imdb_title_basics", "silver/imdb/title_basics"),
+        ("imdb_title_ratings", "silver/imdb/title_ratings"),
+        ("jpmdb_cleaned", "silver/jpmdb/jpmdb_cleaned"),
+        ("stg_jpmdb_combined", "silver/jpmdb/stg_jpmdb_combined"),
+        ("jpmdb", "gold/jpmdb"),
     ]
 
-    for tbl in tables:
-        tbl_name = tbl.split("/")[-1]
-        cmd = f"create view if not exists {tbl_name} as select * from delta_scan('{base_dir.as_posix()}/{tbl}')"
+    for tbl_name, rel_path in tables:
+        full_path = (DATA_DIR / rel_path).as_posix()
+        cmd = (
+            f"CREATE OR REPLACE VIEW {tbl_name} AS "
+            f"SELECT * FROM delta_scan('{full_path}')"
+        )
         print(cmd)
         conn.sql(cmd)
+
+    conn.close()
 
 
 if __name__ == "__main__":

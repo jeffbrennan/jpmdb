@@ -1,441 +1,616 @@
+from __future__ import annotations
+
 import datetime
-from concurrent.futures.process import ProcessPoolExecutor
-from itertools import repeat
+import json
+import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import jellyfish
 import polars as pl
 import unidecode
+from pydantic import BaseModel
 from rapidfuzz import fuzz
 
-from jpmdb.common import timeit
+from jpmdb.common import OVERRIDES_PATH, SILVER_DIR, timeit
+
+ROMAN_CONVERSION = {
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "v": "5",
+    "vi": "6",
+    "vii": "7",
+    "viii": "8",
+    "ix": "9",
+    "x": "10",
+}
+
+NUMBER_CONVERSION = {
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+}
+
+ALLOWED_TYPES_BY_CATEGORY: dict[str, dict[str, int]] = {
+    "tv": {"tvSeries": 0, "tvMiniSeries": 1},
+    "miniseries": {"tvMiniSeries": 0, "tvSeries": 1},
+    "short": {"short": 0, "tvShort": 1, "video": 2},
+    "movie": {
+        "movie": 0,
+        "tvMovie": 1,
+        "tvSpecial": 1,
+        "video": 2,
+        "tvMiniSeries": 3,
+        "tvSeries": 4,
+    },
+}
+
+ALL_ALLOWED_IMDB_TYPES = [
+    "movie",
+    "tvSeries",
+    "tvMovie",
+    "tvMiniSeries",
+    "tvSpecial",
+    "short",
+    "tvShort",
+    "video",
+]
+
+
+class WatchRow(BaseModel):
+    watched_id: str
+    watched_year: int
+    title_original: str
+    title: str
+    title_year: int | None
+    category: str
+    title_spaced: str
+    title_normalized: str
+    title_loose: str
+
+
+class ImdbCandidate(BaseModel):
+    tconst: str
+    titleType: str
+    primaryTitle: str | None
+    originalTitle: str | None
+    startYear: int | None
+    numVotes: int | None
+    averageRating: float | None = None
+
+
+def normalize_spaced(title: str | None) -> str:
+    if not title:
+        return ""
+    s = unidecode.unidecode(title).lower()
+    s = s.replace("&", " and ")
+    s = re.sub(r"['’]", "", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def normalize_strict(title: str | None) -> str:
+    if not title:
+        return ""
+    s = unidecode.unidecode(title).lower()
+    s = s.replace("&", " and ")
+    s = re.sub(r"[^a-z0-9]+", "", s)
+    return s
+
+
+def normalize_loose(title: str | None) -> str:
+    if not title:
+        return ""
+    s = unidecode.unidecode(title).lower()
+    s = s.replace("&", " and ")
+    s = re.sub(r":\s*chapter\s+", " ", s)
+    s = re.sub(r"['’]", "", s)
+    s = re.sub(r"[^a-z0-9\s]+", " ", s)
+    tokens = [tok for tok in s.split() if tok not in {"the", "a", "an"}]
+    if not tokens:
+        tokens = s.split()
+    converted = [
+        ROMAN_CONVERSION.get(tok, NUMBER_CONVERSION.get(tok, tok)) for tok in tokens
+    ]
+    return "".join(converted)
+
+
+def extract_colon_parts(title: str) -> list[str]:
+    if ":" not in title:
+        return []
+    left, right = title.split(":", 1)
+    parts: list[str] = []
+    for piece in (left.strip(), right.strip()):
+        norm = normalize_loose(piece)
+        if len(norm) >= 8:
+            parts.append(norm)
+    return parts
+
+
+def load_overrides(path: Path | None = None) -> dict[str, str]:
+    overrides_file = path or OVERRIDES_PATH
+    if not overrides_file.exists():
+        return {}
+    raw = json.loads(overrides_file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Expected JSON object in {overrides_file}")
+    return {str(k): str(v) for k, v in raw.items()}
 
 
 def add_phonetic_similarity(
     df: pl.DataFrame,
-    similarity_func: type(jellyfish.metaphone)  # pyright: ignore [reportInvalidTypeForm]
-    | type(jellyfish.nysiis),  # pyright: ignore [reportInvalidTypeForm]
+    similarity_func: Callable[[str], str],
     similarity_name: str,
     col1: str,
     col2: str,
 ) -> pl.DataFrame:
-    df_clean = df.with_columns(
-        pl.col(col1)
-        .map_elements(
-            lambda t: similarity_func(t).replace(" ", ""),
-            return_dtype=pl.String,
-            returns_scalar=True,
-        )
-        .alias(f"{col1}_{similarity_name}")
-    )
-
-    df_clean = df_clean.with_columns(
-        pl.col(col2)
-        .map_elements(
-            lambda t: similarity_func(t),
-            return_dtype=pl.String,
-            returns_scalar=True,
-        )
-        .alias(f"{col2}_{similarity_name}")
-    )
-
-    df_clean = df_clean.with_columns(
-        pl.struct(
-            f"{col1}_{similarity_name}",
-            f"{col2}_{similarity_name}",
-        ).alias(f"{similarity_name}_struct"),
-    )
-
-    df_clean = df_clean.with_columns(
-        pl.col(f"{similarity_name}_struct")
-        .map_elements(
-            lambda t: fuzz.ratio(
-                t[f"{col1}_{similarity_name}"],
-                t[f"{col2}_{similarity_name}"],
-            ),
-            return_dtype=pl.Float32,
-            returns_scalar=True,
-        )
-        .alias(f"{similarity_name}_similarity")
-    )
-
-    return df_clean
-
-
-@timeit
-def fuzzy_match_remaining(record: dict, imdb_filtered: pl.DataFrame) -> list[dict]:
-    fuzzy_matches_base = (
-        imdb_filtered.with_columns(
-            pl.lit(record["title_normalized"]).alias("jpmdb_title_normalized")
+    return (
+        df.with_columns(
+            pl.col(col1)
+            .map_elements(
+                lambda t: similarity_func(t).replace(" ", ""),
+                return_dtype=pl.String,
+                returns_scalar=True,
+            )
+            .alias(f"{col1}_{similarity_name}"),
+            pl.col(col2)
+            .map_elements(
+                lambda t: similarity_func(t).replace(" ", ""),
+                return_dtype=pl.String,
+                returns_scalar=True,
+            )
+            .alias(f"{col2}_{similarity_name}"),
         )
         .with_columns(
-            pl.struct("title_normalized", "jpmdb_title_normalized").alias(
-                "title_struct"
-            ),
+            pl.struct(f"{col1}_{similarity_name}", f"{col2}_{similarity_name}").alias(
+                f"{similarity_name}_struct"
+            )
         )
         .with_columns(
-            pl.col("title_struct")
+            pl.col(f"{similarity_name}_struct")
             .map_elements(
                 lambda t: fuzz.ratio(
-                    t["title_normalized"],
-                    t["jpmdb_title_normalized"],
+                    t[f"{col1}_{similarity_name}"],
+                    t[f"{col2}_{similarity_name}"],
                 ),
+                return_dtype=pl.Float32,
+                returns_scalar=True,
+            )
+            .alias(f"{similarity_name}_similarity")
+        )
+    )
+
+
+def fuzzy_match_record(
+    record: WatchRow,
+    imdb_candidates: pl.DataFrame,
+    similarity_threshold: float = 84.0,
+) -> list[dict[str, Any]]:
+    target = record.title_loose
+    allowed_types = list(ALLOWED_TYPES_BY_CATEGORY[record.category].keys())
+
+    subset = imdb_candidates.filter(pl.col("titleType").is_in(allowed_types))
+    if record.title_year is not None:
+        subset = subset.filter(
+            pl.col("startYear").is_not_null()
+            & ((pl.col("startYear").cast(pl.Int32) - record.title_year).abs() <= 1)
+        )
+    else:
+        subset = subset.filter(
+            pl.col("startYear").is_null()
+            | (pl.col("startYear").cast(pl.Int32) <= record.watched_year + 1)
+        )
+
+    min_len = max(1, int(len(target) * 0.6))
+    max_len = int(len(target) * 1.5) + 4
+    subset = subset.filter(
+        pl.col("primary_loose").str.len_chars().is_between(min_len, max_len)
+    )
+    if record.category != "short":
+        subset = subset.filter(pl.col("numVotes").fill_null(0) >= 50)
+
+    if subset.height == 0:
+        return []
+
+    scored = (
+        subset.with_columns(
+            pl.col("primary_loose")
+            .map_elements(
+                lambda t: fuzz.ratio(t, target),
                 return_dtype=pl.Float32,
                 returns_scalar=True,
             )
             .alias("similarity")
         )
+        .filter(pl.col("similarity") >= similarity_threshold - 10)
+        .with_columns(pl.lit(target).alias("jpmdb_title_loose"))
+    )
+    if scored.height == 0:
+        return []
+
+    scored = add_phonetic_similarity(
+        scored, jellyfish.metaphone, "metaphone", "primary_loose", "jpmdb_title_loose"
+    )
+    scored = add_phonetic_similarity(
+        scored, jellyfish.nysiis, "nysiis", "primary_loose", "jpmdb_title_loose"
     )
 
-    fuzzy_matches_with_metaphone = add_phonetic_similarity(
-        fuzzy_matches_base,
-        jellyfish.metaphone,
-        "metaphone",
-        "title_normalized",
-        "jpmdb_title_normalized",
-    )
-
-    fuzzy_matches_with_nysiis = add_phonetic_similarity(
-        fuzzy_matches_with_metaphone,
-        jellyfish.nysiis,
-        "nysiis",
-        "title_normalized",
-        "jpmdb_title_normalized",
-    )
-
-    weights = {
-        "similarity": {"metaphone": 0.25, "nysiis": 0.25, "raw": 0.5},
-        "overall": {"vote": 0.7, "similarity": 0.3},
-    }
-
-    max_matches = 10
-    similarity_score_threshold = 95
-    fuzzy_matches = (
-        fuzzy_matches_with_nysiis.with_columns(
+    scored = (
+        scored.with_columns(
             (
-                pl.col("metaphone_similarity").mul(weights["similarity"]["metaphone"])
-                + pl.col("nysiis_similarity").mul(weights["similarity"]["nysiis"])
-                + pl.col("similarity").mul(weights["similarity"]["raw"])
-            ).alias("overall_similarity_score")
+                pl.col("similarity") * 0.6
+                + pl.col("metaphone_similarity") * 0.2
+                + pl.col("nysiis_similarity") * 0.2
+            ).alias("overall_similarity")
         )
-        .filter(pl.col("overall_similarity_score").ge(similarity_score_threshold))
-        .with_columns(
-            (
-                100
-                * (pl.col("numVotes") - pl.col("numVotes").min())
-                / (pl.col("numVotes").max() - pl.col("numVotes").min())
-            ).alias("vote_score")
+        .filter(pl.col("overall_similarity") >= similarity_threshold)
+        .sort(
+            ["overall_similarity", "numVotes"],
+            descending=[True, True],
+            nulls_last=True,
         )
-        .with_columns(
-            pl.when(pl.col("vote_score").is_nan())
-            .then(100)
-            .otherwise(pl.col("vote_score"))
-            .alias("vote_score")
-        )
-        .with_columns(
-            (
-                pl.col("vote_score").mul(weights["overall"]["vote"])
-                + pl.col("overall_similarity_score").mul(
-                    weights["overall"]["similarity"]
-                )
-            ).alias("weighted_score")
-        )
-        .sort(pl.col("weighted_score"), descending=True)
-        .limit(max_matches)
+        .limit(5)
     )
-
-    return fuzzy_matches.to_dicts()
+    return scored.to_dicts()
 
 
 @timeit
-def handle_fuzzy_matching(
-    unmatched_titles: pl.DataFrame,
-    imdb_filtered: pl.DataFrame,
-    jpmdb_silver: pl.DataFrame,
-    sequential: bool = False,
-) -> pl.DataFrame:
-    unmatched_titles_records = unmatched_titles.to_dicts()
-
-    if sequential:
-        fuzzy_match_results_raw = [
-            fuzzy_match_remaining(record, imdb_filtered)
-            for record in unmatched_titles_records
-        ]
-    else:
-        with ProcessPoolExecutor(max_workers=8) as executor:
-            fuzzy_match_results_raw = list(
-                executor.map(
-                    fuzzy_match_remaining,
-                    unmatched_titles_records,
-                    repeat(imdb_filtered),
-                )
-            )
-
-    fuzzy_match_results = [
-        item for sublist in fuzzy_match_results_raw for item in sublist
-    ]
-    fuzzy_match_df = (
-        jpmdb_silver.join(
-            pl.DataFrame(fuzzy_match_results).rename(
-                {
-                    "title_normalized": "imdb_title_normalized",
-                    "jpmdb_title_normalized": "title_normalized",
-                }
-            ),
-            on="title_normalized",
-            how="inner",
-        )
-        .filter(
-            pl.col("title_year").is_null()
-            | (pl.col("title_year") == pl.col("startYear"))
-        )
-        .filter(
-            ((pl.col("category") == "tv") & (pl.col("titleType") == "tvSeries"))
-            | (pl.col("category") != "tv")
-        )
-        .with_columns(pl.col("weighted_score").mul(-1).alias("weighted_score_negative"))
-        .with_columns(
-            pl.arange(0, pl.len())
-            .over(
-                partition_by="watched_id",
-                order_by=["weighted_score_negative"],
-            )
-            .alias("row_number")
-        )
-        .filter(pl.col("row_number") == 0)
-    )
-
-    return fuzzy_match_df
-
-
-@timeit
-def replace_dataframe_values(
-    df: pl.DataFrame, replacement_mapping: dict[str, str]
-) -> pl.DataFrame:
-    for key, value in replacement_mapping.items():
-        df = df.with_columns(
-            pl.col("title_normalized").str.replace_all(f"\\b{key}\\b", value)
-        )
-    return df
-
-
-@timeit
-def prep_base_dataframes():
-    base_path = Path(__file__).parents[1] / "data" / "silver"
-
-    roman_numeral_conversion = {
-        "i": "1",
-        "ii": "2",
-        "iii": "3",
-        "iv": "4",
-        "v": "5",
-        "vi": "6",
-        "vii": "7",
-        "viii": "8",
-        "ix": "9",
-        "x": "10",
-        "xi": "11",
-        "xii": "12",
-        "xiii": "13",
-        "xiv": "14",
-        "xv": "15",
-        "xvi": "16",
-        "xvii": "17",
-        "xviii": "18",
-        "xix": "19",
-        "xx": "20",
-    }
-    number_conversion = {
-        "one": "1",
-        "two": "2",
-        "three": "3",
-        "four": "4",
-        "five": "5",
-        "six": "6",
-        "seven": "7",
-        "eight": "8",
-        "nine": "9",
-        "ten": "10",
-        "eleven": "11",
-        "twelve": "12",
-        "thirteen": "13",
-        "fourteen": "14",
-        "fifteen": "15",
-        "sixteen": "16",
-        "seventeen": "17",
-        "eighteen": "18",
-        "nineteen": "19",
-        "twenty": "20",
-    }
-
+def prep_base_dataframes() -> tuple[pl.DataFrame, pl.DataFrame, set[str]]:
     jpmdb_silver = (
-        pl.read_delta(f"{base_path}/jpmdb/jpmdb_cleaned")
+        pl.read_delta(str(SILVER_DIR / "jpmdb" / "jpmdb_cleaned"))
         .with_columns(
             pl.col("title")
-            .map_elements(
-                unidecode.unidecode, return_dtype=pl.String, returns_scalar=True
-            )
-            .alias("title_normalized")
-        )
-        .with_columns(
-            pl.col("title_normalized")
-            .str.to_lowercase()
-            .str.replace("\\: chapter ", " ")
-            .str.replace_all("\\.|\\,|\\'|\\:|\\!|\\?|’|\\-| ", "")
-            .str.replace_all(" and ", " & ")
-            .str.replace(r"\bthe ", "")
-        )
-        .with_columns(
+            .map_elements(normalize_spaced, return_dtype=pl.String, returns_scalar=True)
+            .alias("title_spaced"),
+            pl.col("title")
+            .map_elements(normalize_strict, return_dtype=pl.String, returns_scalar=True)
+            .alias("title_normalized"),
+            pl.col("title")
+            .map_elements(normalize_loose, return_dtype=pl.String, returns_scalar=True)
+            .alias("title_loose"),
             pl.concat_str(
                 [
-                    pl.col("watched_year"),
+                    pl.col("watched_year").cast(pl.String),
                     pl.lit("_"),
                     pl.col("watched_order").cast(pl.String).str.zfill(3),
                 ]
-            ).alias("watched_id")
+            ).alias("watched_id"),
         )
+        .sort("watched_id")
     )
 
-    jpmdb_silver = replace_dataframe_values(jpmdb_silver, roman_numeral_conversion)
-    jpmdb_silver = replace_dataframe_values(jpmdb_silver, number_conversion)
+    imdb_ratings = pl.read_delta(str(SILVER_DIR / "imdb" / "title_ratings"))
+    imdb_all = pl.read_delta(str(SILVER_DIR / "imdb" / "title_basics"))
+    all_valid_tconsts = set(imdb_all["tconst"].to_list())
 
-    imdb_ratings = pl.read_delta(f"{base_path}/imdb/title_ratings")
-    imdb_title_silver = (
-        pl.read_delta(f"{base_path}/imdb/title_basics")
-        .filter(
-            pl.col("titleType").str.contains_any(
-                ["movie", "tvSeries", "tvMovie", "tvMiniSeries", "tvSpecial"]
-            )
-        )
+    imdb_basics = (
+        imdb_all.filter(pl.col("titleType").is_in(ALL_ALLOWED_IMDB_TYPES))
         .join(imdb_ratings, on="tconst", how="left")
-        .filter(pl.col("numVotes") > 500)
-        .with_columns(
+        .select(
+            "tconst",
+            "titleType",
+            "primaryTitle",
+            "originalTitle",
+            "startYear",
+            "numVotes",
+            "averageRating",
+        )
+    )
+    return jpmdb_silver, imdb_basics, all_valid_tconsts
+
+
+def load_historical_verified_matches(valid_tconsts: set[str]) -> dict[tuple[str, str], str]:
+    stg_path = SILVER_DIR / "jpmdb" / "stg_jpmdb_combined"
+    if not stg_path.exists():
+        return {}
+    stg = pl.read_delta(str(stg_path))
+    verified = stg.filter(
+        pl.col("manually_approved").fill_null(False) & pl.col("tconst").is_not_null()
+    ).select("watched_id", "title_original", "tconst")
+    return {
+        (row["watched_id"], row["title_original"]): row["tconst"]
+        for row in verified.to_dicts()
+        if row["tconst"] in valid_tconsts
+    }
+
+
+def _rank_candidates(
+    candidates: list[ImdbCandidate],
+    category: str,
+    title_year: int | None,
+    watched_year: int,
+) -> ImdbCandidate | None:
+    type_priority = ALLOWED_TYPES_BY_CATEGORY[category]
+    unique_cands = {c.tconst: c for c in candidates if c.titleType in type_priority}
+    filtered = list(unique_cands.values())
+    if not filtered:
+        return None
+
+    if title_year is not None:
+        exact_yr = [c for c in filtered if c.startYear == title_year]
+        if exact_yr:
+            filtered = exact_yr
+        else:
+            near_yr = [
+                c
+                for c in filtered
+                if c.startYear is not None and abs(c.startYear - title_year) <= 1
+            ]
+            if not near_yr:
+                return None
+            filtered = near_yr
+    else:
+        valid_yr = [
+            c
+            for c in filtered
+            if c.startYear is not None and c.startYear <= watched_year + 1
+        ]
+        if valid_yr:
+            filtered = valid_yr
+
+    def sort_key(c: ImdbCandidate) -> tuple[int, int, int, int, str]:
+        yr_penalty = 0
+        if title_year is not None and c.startYear != title_year:
+            yr_penalty = 1
+        elif c.startYear is None or c.startYear > watched_year:
+            yr_penalty = 1
+        has_votes_penalty = 0 if (c.numVotes or 0) > 0 else 1
+        t_prio = type_priority.get(c.titleType, 99)
+        votes = c.numVotes or 0
+        return (yr_penalty, has_votes_penalty, t_prio, -votes, c.tconst)
+
+    filtered.sort(key=sort_key)
+    return filtered[0]
+
+
+@timeit
+def match_records_deterministically(
+    jpmdb_silver: pl.DataFrame,
+    imdb_basics: pl.DataFrame,
+    all_valid_tconsts: set[str] | None = None,
+    *,
+    preserve_historical: bool = True,
+    use_fuzzy_fallback: bool = True,
+) -> pl.DataFrame:
+    overrides = load_overrides()
+    valid_tconsts = all_valid_tconsts or set(imdb_basics["tconst"].to_list())
+    historical = (
+        load_historical_verified_matches(valid_tconsts) if preserve_historical else {}
+    )
+
+    records = [WatchRow(**row) for row in jpmdb_silver.to_dicts()]
+    needs_match: list[WatchRow] = []
+    matched_tconst: dict[str, tuple[str | None, str, bool]] = {}
+
+    for rec in records:
+        if rec.watched_id in overrides:
+            matched_tconst[rec.watched_id] = (
+                overrides[rec.watched_id],
+                "override",
+                True,
+            )
+        elif (rec.watched_id, rec.title_original) in historical:
+            matched_tconst[rec.watched_id] = (
+                historical[(rec.watched_id, rec.title_original)],
+                "historical_verified",
+                True,
+            )
+        else:
+            needs_match.append(rec)
+
+    if needs_match:
+        target_spaced = {r.title_spaced for r in needs_match}
+        target_strict = {r.title_normalized for r in needs_match}
+        target_loose = {r.title_loose for r in needs_match}
+        for r in needs_match:
+            target_loose.update(extract_colon_parts(r.title))
+
+        imdb_indexed = imdb_basics.with_columns(
             pl.col("primaryTitle")
-            .map_elements(
-                unidecode.unidecode, return_dtype=pl.String, returns_scalar=True
+            .map_elements(normalize_spaced, return_dtype=pl.String, returns_scalar=True)
+            .alias("primary_spaced"),
+            pl.col("originalTitle")
+            .map_elements(normalize_spaced, return_dtype=pl.String, returns_scalar=True)
+            .alias("original_spaced"),
+            pl.col("primaryTitle")
+            .map_elements(normalize_strict, return_dtype=pl.String, returns_scalar=True)
+            .alias("primary_strict"),
+            pl.col("originalTitle")
+            .map_elements(normalize_strict, return_dtype=pl.String, returns_scalar=True)
+            .alias("original_strict"),
+        )
+
+        # Tier 1a (spaced) & Tier 1b (space-collapsed), pooling primaryTitle + originalTitle
+        tier1_df = imdb_indexed.filter(
+            pl.col("primary_spaced").is_in(target_spaced)
+            | pl.col("original_spaced").is_in(target_spaced)
+            | pl.col("primary_strict").is_in(target_strict)
+            | pl.col("original_strict").is_in(target_strict)
+        )
+        spaced_map: dict[str, list[ImdbCandidate]] = {}
+        strict_map: dict[str, list[ImdbCandidate]] = {}
+        for row in tier1_df.to_dicts():
+            cand = ImdbCandidate(**row)
+            spaced_map.setdefault(row["primary_spaced"], []).append(cand)
+            if row["original_spaced"] != row["primary_spaced"]:
+                spaced_map.setdefault(row["original_spaced"], []).append(cand)
+            strict_map.setdefault(row["primary_strict"], []).append(cand)
+            if row["original_strict"] != row["primary_strict"]:
+                strict_map.setdefault(row["original_strict"], []).append(cand)
+
+        # Tier 2 (loose: articles stripped, roman numerals/number words, colon parts)
+        imdb_loose = imdb_basics.filter(
+            pl.col("numVotes").fill_null(0) >= 10
+        ).with_columns(
+            pl.col("primaryTitle")
+            .map_elements(normalize_loose, return_dtype=pl.String, returns_scalar=True)
+            .alias("primary_loose"),
+            pl.col("originalTitle")
+            .map_elements(normalize_loose, return_dtype=pl.String, returns_scalar=True)
+            .alias("original_loose"),
+        )
+        loose_subset = imdb_loose.filter(
+            pl.col("primary_loose").is_in(target_loose)
+            | pl.col("original_loose").is_in(target_loose)
+        )
+        loose_map: dict[str, list[ImdbCandidate]] = {}
+        for row in loose_subset.to_dicts():
+            cand = ImdbCandidate(**row)
+            loose_map.setdefault(row["primary_loose"], []).append(cand)
+            if row["original_loose"] != row["primary_loose"]:
+                loose_map.setdefault(row["original_loose"], []).append(cand)
+
+        tier3_unmatched: list[WatchRow] = []
+        for rec in needs_match:
+            best_spaced = _rank_candidates(
+                spaced_map.get(rec.title_spaced, []),
+                rec.category,
+                rec.title_year,
+                rec.watched_year,
             )
-            .alias("title_normalized")
-        )
-        .with_columns(
-            pl.col("title_normalized")
-            .str.to_lowercase()
-            .str.replace("\\: chapter ", " ")
-            .str.replace_all("\\.|\\,|\\'|\\:|\\!|\\?|’|\\-| ", "")
-            .str.replace(r"\bthe ", "")
-            .str.replace_all(" and ", " & ")
-        )
-    )
-
-    imdb_title_silver = replace_dataframe_values(
-        imdb_title_silver, roman_numeral_conversion
-    )
-    imdb_title_silver = replace_dataframe_values(imdb_title_silver, number_conversion)
-
-    return jpmdb_silver, imdb_title_silver
-
-
-def get_exact_matches(jpmdb_silver, imdb_filtered) -> pl.DataFrame:
-    exact_matches_raw = jpmdb_silver.join(
-        imdb_filtered, on="title_normalized", how="inner"
-    )
-
-    exact_matches = (
-        exact_matches_raw.with_columns(
-            pl.col("numVotes").mul(-1).alias("numVotesNegative")
-        )
-        .with_columns(
-            pl.col("watched_id").count().over("watched_id").alias("n_matches")
-        )
-        .with_columns(pl.col("n_matches").gt(1).alias("is_duplicate"))
-        .with_columns(
-            pl.arange(0, pl.len())
-            .over(
-                partition_by="watched_id",
-                order_by=["numVotesNegative"],
+            best_strict = _rank_candidates(
+                strict_map.get(rec.title_normalized, []),
+                rec.category,
+                rec.title_year,
+                rec.watched_year,
             )
-            .alias("match_order")
-        )
-        .filter(pl.col("match_order") == 0)
+            best_loose = _rank_candidates(
+                loose_map.get(rec.title_loose, []),
+                rec.category,
+                rec.title_year,
+                rec.watched_year,
+            )
+
+            # Prefer exact spaced match unless it has <500 votes and loose match has >=10x votes & >=1000 votes
+            if best_spaced is not None:
+                spaced_votes = best_spaced.numVotes or 0
+                loose_votes = (best_loose.numVotes or 0) if best_loose else 0
+                if (
+                    best_loose is not None
+                    and spaced_votes < 500
+                    and loose_votes >= max(1000, spaced_votes * 10)
+                ):
+                    matched_tconst[rec.watched_id] = (
+                        best_loose.tconst,
+                        "normalized_deterministic",
+                        False,
+                    )
+                else:
+                    matched_tconst[rec.watched_id] = (
+                        best_spaced.tconst,
+                        "exact_spaced",
+                        False,
+                    )
+                continue
+
+            if best_strict is not None:
+                matched_tconst[rec.watched_id] = (
+                    best_strict.tconst,
+                    "exact_strict",
+                    False,
+                )
+                continue
+
+            if best_loose is not None:
+                matched_tconst[rec.watched_id] = (
+                    best_loose.tconst,
+                    "normalized_deterministic",
+                    False,
+                )
+                continue
+
+            tier3_unmatched.append(rec)
+
+        # Tier 3a: High-confidence full-title fuzzy match before colon-part fallback
+        still_unmatched: list[WatchRow] = []
+        if tier3_unmatched and use_fuzzy_fallback:
+            for rec in tier3_unmatched:
+                fuzzy_hits = fuzzy_match_record(rec, imdb_loose)
+                if fuzzy_hits:
+                    matched_tconst[rec.watched_id] = (
+                        str(fuzzy_hits[0]["tconst"]),
+                        "fuzzy",
+                        False,
+                    )
+                else:
+                    still_unmatched.append(rec)
+        else:
+            still_unmatched = tier3_unmatched
+
+        # Tier 3b: Deterministic colon subtitle/prefix fallback
+        for rec in still_unmatched:
+            colon_cands: list[ImdbCandidate] = []
+            for part in extract_colon_parts(rec.title):
+                colon_cands.extend(loose_map.get(part, []))
+            best_colon = _rank_candidates(
+                colon_cands, rec.category, rec.title_year, rec.watched_year
+            )
+            if best_colon is not None:
+                matched_tconst[rec.watched_id] = (
+                    best_colon.tconst,
+                    "subtitle_deterministic",
+                    False,
+                )
+            else:
+                matched_tconst[rec.watched_id] = (None, "unmatched", False)
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    match_rows = [
+        {
+            "watched_id": wid,
+            "tconst": tconst,
+            "match_tier": tier,
+            "last_updated": now_utc,
+            "manually_reviewed_at": now_utc if approved else None,
+            "manually_approved": True if approved else None,
+        }
+        for wid, (tconst, tier, approved) in matched_tconst.items()
+    ]
+    match_df = pl.DataFrame(
+        match_rows,
+        schema={
+            "watched_id": pl.String(),
+            "tconst": pl.String(),
+            "match_tier": pl.String(),
+            "last_updated": pl.Datetime(time_zone="UTC"),
+            "manually_reviewed_at": pl.Datetime(time_zone="UTC"),
+            "manually_approved": pl.Boolean(),
+        },
+    )
+
+    final_df = (
+        jpmdb_silver.drop("title_spaced", "title_loose")
+        .join(match_df, on="watched_id", how="left")
         .sort("watched_id")
     )
-    return exact_matches
-
-
-def dedupe_exact_matches(exact_matches: pl.DataFrame) -> pl.DataFrame:
-    exact_matches_deduped = (
-        exact_matches.filter(
-            ((pl.col("category") == "tv") & (pl.col("titleType") == "tvSeries"))
-            | (pl.col("category") != "tv")
-        )
-        .with_columns(pl.col("numVotes").mul(-1).alias("numVotesNegative"))
-        .with_columns(
-            pl.arange(0, pl.len())
-            .over(
-                partition_by="watched_id",
-                order_by=["numVotesNegative"],
-            )
-            .alias("match_order")
-        )
-        .filter(pl.col("match_order") == 0)
-        .sort("watched_id")
-    )
-    return exact_matches_deduped
+    assert final_df.height == jpmdb_silver.height
+    return final_df
 
 
 def main() -> None:
-    jpmdb_silver, imdb_filtered = prep_base_dataframes()
-    exact_matches = get_exact_matches(jpmdb_silver, imdb_filtered)
-
-    exact_matches_deduped = dedupe_exact_matches(exact_matches)
-
-    unmatched_titles = jpmdb_silver.join(
-        exact_matches.select("title_normalized").unique(),
-        on="title_normalized",
-        how="anti",
+    jpmdb_silver, imdb_basics, all_valid_tconsts = prep_base_dataframes()
+    final_df = match_records_deterministically(
+        jpmdb_silver, imdb_basics, all_valid_tconsts
     )
 
-    fuzzy_match_df = handle_fuzzy_matching(
-        unmatched_titles, imdb_filtered, jpmdb_silver
+    summary = final_df.group_by("match_tier").len().sort("len", descending=True)
+    print(summary)
+
+    out_path = SILVER_DIR / "jpmdb" / "stg_jpmdb_combined"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    final_df.write_delta(
+        out_path,
+        mode="overwrite",
+        delta_write_options={"schema_mode": "overwrite"},
     )
-
-    combined_df = pl.concat(
-        [fuzzy_match_df, exact_matches_deduped], how="diagonal_relaxed"
-    )
-
-    final_df = jpmdb_silver.join(
-        combined_df.select("watched_id", "tconst"),
-        on="watched_id",
-        how="left",
-    ).with_columns(
-        [
-            pl.lit(datetime.datetime.now(datetime.timezone.utc)).alias("last_updated"),
-            pl.lit(None)
-            .cast(pl.Datetime(time_zone="UTC"))
-            .alias("manually_reviewed_at"),
-            pl.lit(None).cast(pl.Boolean).alias("manually_approved"),
-        ]
-    )
-
-    match_summary = (
-        final_df.with_columns(pl.col("tconst").is_null().alias("is_unmatched"))
-        .group_by("is_unmatched")
-        .len()
-        .with_columns(pl.col("len").truediv(pl.col("len").sum()).alias("percentage"))
-        .sort("len", descending=True)
-    )
-    print(match_summary)
-
-    assert final_df.height == jpmdb_silver.height
-
-    missing_ids = (
-        (jpmdb_silver.select("watched_id") == final_df.select("watched_id"))
-        .filter(~pl.col("watched_id"))
-        .height
-    )
-    assert missing_ids == 0
-
-    out_dir = Path(__file__).parents[1] / "data" / "silver" / "jpmdb"
-    final_df.write_delta(out_dir / "stg_jpmdb_combined", mode="overwrite")
 
 
 if __name__ == "__main__":

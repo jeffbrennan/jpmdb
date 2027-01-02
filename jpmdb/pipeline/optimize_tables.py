@@ -1,16 +1,17 @@
-from pathlib import Path
+from __future__ import annotations
 
 from deltalake import DeltaTable
 
+from jpmdb.common import GOLD_DIR, SILVER_DIR
 
-def main():
-    base_path = Path(__file__).parents[2] / "data"
+
+def main() -> None:
     all_tables = [
-        base_path / "silver" / "imdb" / "title_basics",
-        base_path / "silver" / "imdb" / "title_ratings",
-        base_path / "silver" / "jpmdb" / "jpmdb_cleaned",
-        base_path / "silver" / "jpmdb" / "stg_jpmdb_combined",
-        base_path / "gold" / "jpmdb",
+        SILVER_DIR / "imdb" / "title_basics",
+        SILVER_DIR / "imdb" / "title_ratings",
+        SILVER_DIR / "jpmdb" / "jpmdb_cleaned",
+        SILVER_DIR / "jpmdb" / "stg_jpmdb_combined",
+        GOLD_DIR / "jpmdb",
     ]
 
     for tbl in all_tables:

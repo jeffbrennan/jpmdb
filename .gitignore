@@ -9,7 +9,15 @@ wheels/
 # Virtual environments
 .venv
 
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/build/
+frontend/.svelte-kit/
+
+# Root Delta Lake & local DuckDB artifacts
+/data/
+
 *.DS_Store
-data/
 *.idea
 *.sh
+!scripts/deploy.sh

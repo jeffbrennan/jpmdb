@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass
-from pathlib import Path
 import re
+from dataclasses import dataclass
 from typing import Annotated
 
 import polars as pl
 import typer
 from pydantic import BaseModel
 
-from jpmdb.common import timeit
-from jpmdb.scrape_imdb import get_imdb_unique_ids_from_title
+from jpmdb.common import SILVER_DIR
+from jpmdb.pipeline.scrape_imdb import get_imdb_unique_ids_from_title
 
 app = typer.Typer(pretty_exceptions_enable=False)
 
@@ -39,32 +38,18 @@ class StagingRecord(BaseModel):
     title_normalized: str
     watched_id: str
     tconst: str | None
+    match_tier: str | None = None
     last_updated: datetime.datetime
     manually_reviewed_at: datetime.datetime | None
     manually_approved: bool | None
 
 
-class RecordToReview(BaseModel):
-    watched_year: int
-    watched_order: int
-    title_original: str
-    title: str
-    title_year: int | None
-    category: str
-    season: int | None
-    sequel: int | None
-    rating: float
-    title_normalized: str
-    watched_id: str
-    tconst: str | None
-    last_updated: datetime.datetime
-    manually_reviewed_at: datetime.datetime | None
-    manually_approved: bool | None
-    primaryTitle: str | None
-    originalTitle: str | None
-    titleType: str | None
-    startYear: int | None
-    numVotes: int | None
+class RecordToReview(StagingRecord):
+    primaryTitle: str | None = None
+    originalTitle: str | None = None
+    titleType: str | None = None
+    startYear: int | None = None
+    numVotes: int | None = None
 
 
 class IMDBRecordData(BaseModel):
@@ -82,50 +67,42 @@ def print_jpmdb_record(
     title_year: int | None,
     category: str,
     season: int | None,
-    **kwargs,
+    **kwargs: object,
 ) -> None:
-    if title_year is None:
-        title_suffix = ""
-    else:
-        title_suffix = f"({title_year})"
-
+    title_suffix = "" if title_year is None else f"({title_year})"
     header_len = 40
-    header_side = int(((header_len - 6) - len(watched_id)) / 2)
+    header_side = max(1, int(((header_len - 6) - len(watched_id)) / 2))
 
-    print("=" * header_side, {watched_id}, "=" * header_side)
+    print("=" * header_side, watched_id, "=" * header_side)
     print(f"Title: {title} {title_suffix}")
     print(f"Category: {category}")
-
     if season is not None:
         print(f"Season: {season}")
-
     print("=" * 40)
 
 
 def print_matched_record(record: RecordToReview) -> None:
     print_jpmdb_record(**record.model_dump())
-
     print(f"tconst: {record.tconst}")
     print(f"Primary title: {record.primaryTitle}")
     print(f"Original title: {record.originalTitle}")
     print(f"Title type: {record.titleType}")
     if record.startYear is not None:
         print(f"Start year: {record.startYear}")
-    print(f"Number of votes: {record.numVotes:,}")
+    votes = record.numVotes or 0
+    print(f"Number of votes: {votes:,}")
     print("=" * 40)
     print("")
 
 
 def clean_string(s: str) -> str:
     s = s.lower().replace(" ", "").replace("&", "and").replace("the", "")
-    s = re.sub("[^0-9a-zA-Z]+", "", s)
-    return s
+    return re.sub("[^0-9a-zA-Z]+", "", s)
 
 
 def review_matched_record(record: RecordToReview, auto_approve: bool) -> bool:
     if auto_approve:
         incoming_title = clean_string(record.title)
-
         imdb_title_primary = record.primaryTitle or record.originalTitle
         if imdb_title_primary is not None:
             imdb_title_primary = clean_string(imdb_title_primary)
@@ -148,8 +125,7 @@ def review_matched_record(record: RecordToReview, auto_approve: bool) -> bool:
             print(f"matched to {record.tconst}")
             print("-" * 40)
             return True
-        else:
-            print(f"{title_pass=} {year_pass=}")
+        print(f"{title_pass=} {year_pass=}")
 
     print_matched_record(record)
     return typer.confirm("Do you approve this record?")
@@ -163,9 +139,6 @@ def scrape_record(config: MatchConfig, unique_id: str | None, exact: bool) -> bo
         return True
 
     approved = False
-    search_query = record.title
-    if record.title_year is not None:
-        search_query += f" {record.title_year}"
     try:
         print("scraping record:", record.title)
         unique_ids = get_imdb_unique_ids_from_title(
@@ -180,28 +153,22 @@ def scrape_record(config: MatchConfig, unique_id: str | None, exact: bool) -> bo
         print("no matches found!")
         return approved
 
-    imdb_data_filtered = (
+    imdb_rows = (
         config.imdb_data.filter(pl.col("tconst").is_in(unique_ids))
-        .with_columns(
-            pl.when(pl.col("numVotes").is_null())
-            .then(0)
-            .otherwise(pl.col("numVotes"))
-            .alias("numVotes")
-        )
+        .with_columns(pl.col("numVotes").fill_null(0).alias("numVotes"))
         .to_dicts()
     )
-    if len(imdb_data_filtered) == 0:
+    if len(imdb_rows) == 0:
         print("no match in db!")
         return False
 
-    imdb_data_filtered = [IMDBRecordData(**record) for record in imdb_data_filtered]
-    imdb_data_filtered = sorted(  # pyright: ignore [reportCallIssue]
-        imdb_data_filtered,
-        key=lambda x: x.numVotes,  # pyright: ignore [reportArgumentType]
+    imdb_records = sorted(
+        [IMDBRecordData(**row) for row in imdb_rows],
+        key=lambda x: x.numVotes or 0,
         reverse=True,
     )
 
-    for imdb_record in imdb_data_filtered:
+    for imdb_record in imdb_records:
         review_record = RecordToReview(
             **config.record.model_dump(),
             primaryTitle=imdb_record.primaryTitle,
@@ -222,17 +189,15 @@ def scrape_record(config: MatchConfig, unique_id: str | None, exact: bool) -> bo
 
 
 def log_reviewed_record(record: StagingRecord, approved: bool) -> None:
-    out_dir = Path(__file__).parents[1] / "data" / "silver" / "jpmdb"
-    out_path = out_dir / "stg_jpmdb_combined"
+    out_path = SILVER_DIR / "jpmdb" / "stg_jpmdb_combined"
     record.manually_approved = approved
     record.manually_reviewed_at = datetime.datetime.now(datetime.timezone.utc)
 
     if not approved:
         record.tconst = None
 
-    df = pl.DataFrame(record.model_dump())
     df_schema = pl.read_delta(str(out_path)).schema
-    df = df.cast(df_schema)  # pyright: ignore [reportArgumentType]
+    df = pl.DataFrame([record.model_dump()], schema=df_schema)
 
     df.write_delta(
         out_path,
@@ -250,7 +215,7 @@ def handle_unmatched_record(config: MatchConfig) -> None:
         print("skipping record without tconst")
         return
 
-    tconst = None
+    tconst: str | None = None
     if config.prompt_tconst:
         print_jpmdb_record(**config.record.model_dump())
         tconst_raw = typer.prompt("enter tconst")
@@ -259,7 +224,7 @@ def handle_unmatched_record(config: MatchConfig) -> None:
         elif "https" in tconst_raw:
             tconst = tconst_raw.removesuffix("/").split("/")[-1]
         else:
-            raise NotImplementedError(tconst)
+            raise NotImplementedError(tconst_raw)
 
     if config.scrape or config.prompt_tconst:
         matched = scrape_record(config, tconst, exact=True)
@@ -278,12 +243,10 @@ def handle_matched_record(config: MatchConfig) -> None:
 
 @app.command()
 def delete(unique_id: Annotated[str, typer.Option(prompt=True)]) -> None:
-    base_dir = Path(__file__).parents[1] / "data" / "silver"
-    base_path = base_dir / "jpmdb" / "stg_jpmdb_combined"
+    base_path = SILVER_DIR / "jpmdb" / "stg_jpmdb_combined"
     staging_df = pl.read_delta(str(base_path))
 
     unique_ids = unique_id.split(",")
-
     records_to_delete = staging_df.filter(
         pl.col("watched_id").is_in(unique_ids)
     ).to_dicts()
@@ -292,13 +255,11 @@ def delete(unique_id: Annotated[str, typer.Option(prompt=True)]) -> None:
         print("No records found to delete")
         return
 
-    for record in records_to_delete:
-        record = StagingRecord(**record)
+    for raw_record in records_to_delete:
+        record = StagingRecord(**raw_record)
         print(record)
-        confirm_deletion = typer.confirm("Remove approval?")
-        if not confirm_deletion:
+        if not typer.confirm("Remove approval?"):
             continue
-
         record.tconst = None
         log_reviewed_record(record, False)
 
@@ -311,13 +272,16 @@ def review(
     watched_id: str | None = None,
     auto_approve: bool = False,
 ) -> None:
-    base_dir = Path(__file__).parents[1] / "data" / "silver"
-    base_path = base_dir / "jpmdb" / "stg_jpmdb_combined"
+    base_path = SILVER_DIR / "jpmdb" / "stg_jpmdb_combined"
     staging_df = pl.read_delta(str(base_path))
 
     imdb_data = (
-        pl.read_delta(str(base_dir / "imdb" / "title_basics"))
-        .join(pl.read_delta(str(base_dir / "imdb" / "title_ratings")), on="tconst")
+        pl.read_delta(str(SILVER_DIR / "imdb" / "title_basics"))
+        .join(
+            pl.read_delta(str(SILVER_DIR / "imdb" / "title_ratings")),
+            on="tconst",
+            how="left",
+        )
         .select(
             "tconst",
             "primaryTitle",
@@ -339,9 +303,10 @@ def review(
     if not review_again:
         staging_df = staging_df.filter(pl.col("manually_reviewed_at").is_null())
 
-    records_to_review = staging_df.join(imdb_data, on="tconst", how="left").to_dicts()
-
-    records_to_review = [RecordToReview(**record) for record in records_to_review]
+    records_to_review = [
+        RecordToReview(**row)
+        for row in staging_df.join(imdb_data, on="tconst", how="left").to_dicts()
+    ]
     print("Number of records to review:", len(records_to_review))
 
     for record in records_to_review:
